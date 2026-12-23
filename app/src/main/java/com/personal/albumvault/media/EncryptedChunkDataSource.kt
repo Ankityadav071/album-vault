@@ -20,6 +20,7 @@ class EncryptedChunkDataSource(
     private val dekProvider: () -> ByteArray,
     private val fileId: String,
     private val purpose: String = "video",
+    private val ownsProvidedDek: Boolean = false,
 ) : BaseDataSource(/* isNetwork = */ false) {
 
     private var reader: ChunkRangeReader? = null
@@ -35,7 +36,14 @@ class EncryptedChunkDataSource(
         var localDek: ByteArray? = null
         var localReader: ChunkRangeReader? = null
         try {
-            localDek = dekProvider().copyOf()
+            val providedDek = dekProvider()
+            localDek = try {
+                providedDek.copyOf()
+            } finally {
+                if (ownsProvidedDek) {
+                    KeyDerivation.zeroize(providedDek)
+                }
+            }
             localReader = ChunkRangeReader(
                 file = file,
                 dek = localDek,
@@ -119,12 +127,14 @@ class EncryptedChunkDataSource(
         private val dekProvider: () -> ByteArray,
         private val fileId: String,
         private val purpose: String = "video",
+        private val ownsProvidedDek: Boolean = false,
     ) : DataSource.Factory {
         override fun createDataSource(): DataSource = EncryptedChunkDataSource(
             file = file,
             dekProvider = dekProvider,
             fileId = fileId,
             purpose = purpose,
+            ownsProvidedDek = ownsProvidedDek,
         )
     }
 }

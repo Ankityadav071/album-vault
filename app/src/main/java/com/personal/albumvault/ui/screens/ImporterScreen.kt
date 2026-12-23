@@ -203,7 +203,7 @@ fun ImporterScreen(
     var isImporting by remember { mutableStateOf(false) }
     var activeBatchIndex by remember { mutableIntStateOf(0) }
     var activeBatchCount by remember { mutableIntStateOf(0) }
-    var stopRequested = remember { AtomicBoolean(false) }
+    val stopRequested = remember { AtomicBoolean(false) }
     var pendingStopLabel by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -1134,16 +1134,8 @@ private fun DeviceAlbumCard(
     onClick: () -> Unit,
 ) {
     val coverItem = album.items.firstOrNull()
-    val thumb by produceState<Bitmap?>(initialValue = null, key1 = album.coverUri.toString()) {
-        value = if (coverItem != null) {
-            loadDeviceThumbnail(context = null, item = coverItem, cache = cache)
-        } else {
-            null
-        }
-    }
-    // Note: pass real Context safely below via LocalContext.
     val context = LocalContext.current
-    val resolvedThumb by produceState<Bitmap?>(
+    val displayBmp by produceState<Bitmap?>(
         initialValue = cache.get(album.coverUri.toString()),
         key1 = album.coverUri.toString(),
     ) {
@@ -1153,7 +1145,6 @@ private fun DeviceAlbumCard(
             null
         }
     }
-    val displayBmp = resolvedThumb ?: thumb
 
     Surface(
         modifier = Modifier
@@ -1174,9 +1165,10 @@ private fun DeviceAlbumCard(
                     .aspectRatio(1.1f)
                     .background(VaultColors.SurfaceContainerHigh),
             ) {
-                if (displayBmp != null && !displayBmp.isRecycled) {
+                val bmp = displayBmp
+                if (bmp != null && !bmp.isRecycled) {
                     Image(
-                        bitmap = displayBmp.asImageBitmap(),
+                        bitmap = bmp.asImageBitmap(),
                         contentDescription = album.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
@@ -1555,11 +1547,10 @@ private fun queryMediaAccessLevel(context: Context): MediaAccessLevel {
 }
 
 private suspend fun loadDeviceThumbnail(
-    context: Context?,
+    context: Context,
     item: DeviceMediaItem,
     cache: LruCache<String, Bitmap>,
 ): Bitmap? {
-    if (context == null) return null
     val key = item.contentUri.toString()
     cache.get(key)?.takeIf { !it.isRecycled }?.let { return it }
 

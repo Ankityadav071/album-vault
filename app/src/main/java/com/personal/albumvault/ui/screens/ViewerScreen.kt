@@ -83,7 +83,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -411,7 +410,6 @@ private fun PhotoViewerPage(
     viewModel: VaultViewModel,
     onToggleChrome: () -> Unit,
 ) {
-    val view = LocalView.current
     var bitmap by remember(item.id) { mutableStateOf<Bitmap?>(null) }
     var isLoading by remember(item.id) { mutableStateOf(true) }
     var decodeFailed by remember(item.id) { mutableStateOf(false) }
@@ -428,15 +426,7 @@ private fun PhotoViewerPage(
 
     DisposableEffect(item.id) {
         onDispose {
-            val toRecycle = bitmap
             bitmap = null
-            if (toRecycle != null && !toRecycle.isRecycled) {
-                view.post {
-                    if (!toRecycle.isRecycled) {
-                        toRecycle.recycle()
-                    }
-                }
-            }
         }
     }
 
@@ -461,15 +451,7 @@ private fun PhotoViewerPage(
                 maxHeight = maxDecodeH,
             )
             if (loaded != null) {
-                val previous = bitmap
                 bitmap = loaded
-                if (previous != null && previous !== loaded && !previous.isRecycled) {
-                    view.post {
-                        if (!previous.isRecycled) {
-                            previous.recycle()
-                        }
-                    }
-                }
             } else {
                 decodeFailed = true
             }
@@ -665,6 +647,7 @@ private fun VideoViewerPage(
             },
             fileId = item.id,
             purpose = "video",
+            ownsProvidedDek = true,
         )
         val mediaSource = ProgressiveMediaSource.Factory(dataSourceFactory)
             .createMediaSource(
@@ -772,6 +755,9 @@ private fun VideoViewerPage(
                 if (view.player !== exoPlayer) {
                     view.player = exoPlayer
                 }
+            },
+            onRelease = { view ->
+                view.player = null
             },
             modifier = Modifier.fillMaxSize(),
         )
