@@ -22,6 +22,7 @@ import com.personal.albumvault.core.security.VaultSession
 import com.personal.albumvault.core.storage.BackupArchive
 import com.personal.albumvault.core.storage.UnlockResult
 import com.personal.albumvault.core.storage.VaultRepository
+import com.personal.albumvault.media.DeviceMediaItem
 import com.personal.albumvault.media.DeviceMediaScanner
 import com.personal.albumvault.media.MediaImporter
 import com.personal.albumvault.media.MediaRestorer
@@ -990,10 +991,12 @@ class VaultViewModel(
                             newDevicePin = newDevicePin,
                             input = stream,
                             onProgress = { bytes ->
-                                if (lockEpoch.get() == startEpoch) {
-                                    val mb = bytes / (1024L * 1024L)
-                                    _uiState.update {
-                                        it.copy(busyLabel = "Restoring backup… ${mb} MB")
+                                val mb = bytes / (1024L * 1024L)
+                                _uiState.update { state ->
+                                    if (lockEpoch.get() == startEpoch && state.isBusy) {
+                                        state.copy(busyLabel = "Restoring backup… ${mb} MB")
+                                    } else {
+                                        state
                                     }
                                 }
                             },
@@ -1081,6 +1084,90 @@ class VaultViewModel(
                 decoded
             } else {
                 null
+            }
+        }
+    }
+
+    fun freeSpaceBytes(): Long = repository.fileStore.freeSpaceBytes()
+
+    suspend fun loadVaultPhoto(
+        item: VaultMediaItem,
+        maxWidth: Int,
+        maxHeight: Int,
+    ): Bitmap? {
+        if (!session.isUnlocked || maxWidth <= 0 || maxHeight <= 0) return null
+        val startEpoch = lockEpoch.get()
+        return withContext(Dispatchers.IO) {
+            if (!session.isUnlocked || lockEpoch.get() != startEpoch) return@withContext null
+            val decoded = runCatching {
+                session.withDekCopy { dek ->
+                    ThumbnailDecoder.decodeVaultPhoto(
+                        fileStore = repository.fileStore,
+                        item = item,
+                        dek = dek,
+                        maxWidth = maxWidth,
+                        maxHeight = maxHeight,
+                    )
+                }
+            }.getOrNull() ?: return@withContext null
+            if (!session.isUnlocked || lockEpoch.get() != startEpoch) {
+                decoded.recycle()
+                null
+            } else {
+                decoded
+            }
+        }
+    }
+
+    suspend fun runImportBatch(
+        albumId: String,
+        items: List<DeviceMediaItem>,
+        shouldStop: () -> Boolean,
+    ): MediaImporter.ImportBatchResult {
+        val startEpoch = lockEpoch.get()
+        setImportProgress(
+            MediaImporter.ImportProgress(
+                current = 0,
+                total = items.size,
+                currentName = items.firstOrNull()?.displayName.orEmpty(),
+            ),
+        )
+        return try {
+            val result = mediaImporter.importBatch(
+                albumId = albumId,
+                items = items,
+                shouldStop = {
+                    shouldStop() || !session.isUnlocked || lockEpoch.get() != startEpoch
+                },
+                onProgress = { progress ->
+                    _uiState.update { state ->
+                        if (lockEpoch.get() == startEpoch) {
+                            state.copy(
+                                importProgress = progress,
+                                isBusy = true,
+                                busyLabel = "Hiding ${progress.current} of ${progress.total}…",
+                            )
+                        } else {
+                            state
+                        }
+                    }
+                },
+            )
+            if (session.isUnlocked && lockEpoch.get() == startEpoch) {
+                runWithIndexReload { repository.loadIndex() }
+            }
+            result
+        } finally {
+            _uiState.update { state ->
+                if (lockEpoch.get() == startEpoch) {
+                    state.copy(
+                        importProgress = null,
+                        isBusy = false,
+                        busyLabel = null,
+                    )
+                } else {
+                    state
+                }
             }
         }
     }

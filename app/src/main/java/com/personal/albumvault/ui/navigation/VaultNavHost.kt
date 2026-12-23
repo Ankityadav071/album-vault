@@ -221,7 +221,7 @@ fun VaultNavHost(
             }
         }
 
-        if (uiState.isBusy) {
+        if (uiState.isBusy && uiState.importProgress == null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()

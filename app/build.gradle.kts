@@ -147,84 +147,103 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
 }
 
-val mergedDebugManifestFile = layout.buildDirectory.file(
-    "intermediates/merged_manifests/debug/processDebugManifest/AndroidManifest.xml",
-)
+fun registerManifestAuditTask(
+    taskName: String,
+    variantLabel: String,
+    dependsOnTask: String,
+    manifestFileProvider: org.gradle.api.provider.Provider<org.gradle.api.file.RegularFile>,
+) {
+    tasks.register(taskName) {
+        group = "verification"
+        description = "Fails the build if forbidden permissions or allowBackup!=false appear in the merged $variantLabel manifest."
+        dependsOn(dependsOnTask)
+        inputs.file(manifestFileProvider)
 
-tasks.register("auditMergedManifest") {
-    group = "verification"
-    description = "Fails the build if forbidden permissions or allowBackup!=false appear in the merged debug manifest."
-    dependsOn("processDebugManifest")
+        doLast {
+            val manifestFile = manifestFileProvider.get().asFile
+            if (!manifestFile.exists()) {
+                throw GradleException("Merged $variantLabel manifest not found at: ${manifestFile.absolutePath}")
+            }
 
-    val manifestFileProvider = mergedDebugManifestFile
-    inputs.file(manifestFileProvider)
+            val androidNs = "http://schemas.android.com/apk/res/android"
+            val factory = DocumentBuilderFactory.newInstance().apply {
+                isNamespaceAware = true
+                setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+                setFeature("http://xml.org/sax/features/external-general-entities", false)
+                setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+            }
+            val doc = factory.newDocumentBuilder().parse(manifestFile)
 
-    doLast {
-        val manifestFile = manifestFileProvider.get().asFile
-        if (!manifestFile.exists()) {
-            throw GradleException("Merged manifest not found at: ${manifestFile.absolutePath}")
-        }
+            val forbiddenExact = setOf(
+                "android.permission.INTERNET",
+                "android.permission.ACCESS_NETWORK_STATE",
+                "com.google.android.gms.permission.AD_ID",
+                "android.permission.AD_ID",
+                "android.permission.MANAGE_EXTERNAL_STORAGE",
+                "android.permission.FOREGROUND_SERVICE",
+                "android.permission.POST_NOTIFICATIONS",
+            )
 
-        val androidNs = "http://schemas.android.com/apk/res/android"
-        val factory = DocumentBuilderFactory.newInstance().apply {
-            isNamespaceAware = true
-            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-            setFeature("http://xml.org/sax/features/external-general-entities", false)
-            setFeature("http://xml.org/sax/features/external-parameter-entities", false)
-        }
-        val doc = factory.newDocumentBuilder().parse(manifestFile)
+            val violations = mutableListOf<String>()
+            val foundPermissions = mutableListOf<String>()
 
-        val forbiddenExact = setOf(
-            "android.permission.INTERNET",
-            "android.permission.ACCESS_NETWORK_STATE",
-            "com.google.android.gms.permission.AD_ID",
-            "android.permission.AD_ID",
-            "android.permission.MANAGE_EXTERNAL_STORAGE",
-            "android.permission.FOREGROUND_SERVICE",
-            "android.permission.POST_NOTIFICATIONS",
-        )
-
-        val violations = mutableListOf<String>()
-        val foundPermissions = mutableListOf<String>()
-
-        for (tag in listOf("uses-permission", "uses-permission-sdk-23")) {
-            val nodes = doc.getElementsByTagName(tag)
-            for (i in 0 until nodes.length) {
-                val elem = nodes.item(i) as? Element ?: continue
-                val permName = elem.getAttributeNS(androidNs, "name")
-                    .ifEmpty { elem.getAttribute("android:name") }
-                if (permName.isNotEmpty()) {
-                    foundPermissions.add(permName)
-                }
-                val isForbidden = permName in forbiddenExact ||
-                    permName.endsWith(".AD_ID") ||
-                    permName.startsWith("android.permission.FOREGROUND_SERVICE_")
-                if (isForbidden) {
-                    violations.add("Forbidden permission in <$tag>: $permName")
+            for (tag in listOf("uses-permission", "uses-permission-sdk-23")) {
+                val nodes = doc.getElementsByTagName(tag)
+                for (i in 0 until nodes.length) {
+                    val elem = nodes.item(i) as? Element ?: continue
+                    val permName = elem.getAttributeNS(androidNs, "name")
+                        .ifEmpty { elem.getAttribute("android:name") }
+                    if (permName.isNotEmpty()) {
+                        foundPermissions.add(permName)
+                    }
+                    val isForbidden = permName in forbiddenExact ||
+                        permName.endsWith(".AD_ID") ||
+                        permName.startsWith("android.permission.FOREGROUND_SERVICE_")
+                    if (isForbidden) {
+                        violations.add("Forbidden permission in <$tag>: $permName")
+                    }
                 }
             }
-        }
 
-        val appNodes = doc.getElementsByTagName("application")
-        if (appNodes.length == 0) {
-            violations.add("Missing <application> element in merged manifest")
-        } else {
-            val appElem = appNodes.item(0) as Element
-            val allowBackup = appElem.getAttributeNS(androidNs, "allowBackup")
-                .ifEmpty { appElem.getAttribute("android:allowBackup") }
-            if (allowBackup != "false") {
-                violations.add("android:allowBackup must be \"false\", found: \"$allowBackup\"")
+            val appNodes = doc.getElementsByTagName("application")
+            if (appNodes.length == 0) {
+                violations.add("Missing <application> element in merged $variantLabel manifest")
+            } else {
+                val appElem = appNodes.item(0) as Element
+                val allowBackup = appElem.getAttributeNS(androidNs, "allowBackup")
+                    .ifEmpty { appElem.getAttribute("android:allowBackup") }
+                if (allowBackup != "false") {
+                    violations.add("android:allowBackup must be \"false\", found: \"$allowBackup\"")
+                }
             }
-        }
 
-        if (violations.isNotEmpty()) {
-            throw GradleException(
-                "Merged manifest audit FAILED:\n" + violations.joinToString("\n") { " - $it" },
+            if (violations.isNotEmpty()) {
+                throw GradleException(
+                    "Merged $variantLabel manifest audit FAILED:\n" + violations.joinToString("\n") { " - $it" },
+                )
+            }
+
+            logger.lifecycle(
+                "Merged $variantLabel manifest audit PASSED. allowBackup=false, permissions=${foundPermissions.sorted()}",
             )
         }
-
-        logger.lifecycle(
-            "Merged manifest audit PASSED. allowBackup=false, permissions=${foundPermissions.sorted()}",
-        )
     }
 }
+
+registerManifestAuditTask(
+    taskName = "auditMergedManifest",
+    variantLabel = "debug",
+    dependsOnTask = "processDebugManifest",
+    manifestFileProvider = layout.buildDirectory.file(
+        "intermediates/merged_manifests/debug/processDebugManifest/AndroidManifest.xml",
+    ),
+)
+
+registerManifestAuditTask(
+    taskName = "auditMergedReleaseManifest",
+    variantLabel = "release",
+    dependsOnTask = "processReleaseManifest",
+    manifestFileProvider = layout.buildDirectory.file(
+        "intermediates/merged_manifests/release/processReleaseManifest/AndroidManifest.xml",
+    ),
+)
