@@ -11,7 +11,6 @@ import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.file.Files
 import java.security.GeneralSecurityException
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
@@ -89,6 +88,8 @@ object ChunkedStreamCipher {
         purpose: String = "video",
         chunkSize: Int = DEFAULT_CHUNK_SIZE,
         onProgress: (Long) -> Unit = {},
+        knownPlaintextLength: Long? = null,
+        stagingDir: File? = null,
     ): Long {
         require(dek.size == KeyDerivation.KEY_LENGTH_BYTES) {
             "dek must be ${KeyDerivation.KEY_LENGTH_BYTES} bytes, got ${dek.size}"
@@ -96,9 +97,14 @@ object ChunkedStreamCipher {
         require(chunkSize in 1..MAX_CHUNK_SIZE) {
             "chunkSize must be in 1..$MAX_CHUNK_SIZE: $chunkSize"
         }
+        if (knownPlaintextLength != null) {
+            require(knownPlaintextLength >= 0L) {
+                "knownPlaintextLength must be non-negative: $knownPlaintextLength"
+            }
+        }
 
-        val knownLength = resolveRemainingLength(input)
-        return if (knownLength != null) {
+        val resolvedLength = knownPlaintextLength ?: resolveRemainingLength(input)
+        return if (resolvedLength != null) {
             encryptWithKnownLength(
                 input = input,
                 output = output,
@@ -106,7 +112,7 @@ object ChunkedStreamCipher {
                 fileId = fileId,
                 purpose = purpose,
                 chunkSize = chunkSize,
-                plaintextLength = knownLength,
+                plaintextLength = resolvedLength,
                 onProgress = onProgress,
             )
         } else {
@@ -117,6 +123,7 @@ object ChunkedStreamCipher {
                 fileId = fileId,
                 purpose = purpose,
                 chunkSize = chunkSize,
+                stagingDir = stagingDir,
                 onProgress = onProgress,
             )
         }
@@ -178,6 +185,7 @@ object ChunkedStreamCipher {
         private val header: ByteArray
         private val noncePrefix: ByteArray
         private val fileKey: ByteArray
+        private val fileKeySpec: SecretKeySpec
         private val chunkCount: Long
         private val chunkStride: Long
         private val cipher: Cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
@@ -254,6 +262,7 @@ object ChunkedStreamCipher {
                 this.header = parsedHeader
                 this.noncePrefix = parsedNoncePrefix
                 this.fileKey = derivedKey
+                this.fileKeySpec = SecretKeySpec(derivedKey, KEY_ALGORITHM)
                 this.chunkSize = parsedChunkSize
                 this.plaintextLength = parsedPlaintextLength
                 this.chunkCount = if (parsedPlaintextLength == 0L) {
@@ -357,7 +366,7 @@ object ChunkedStreamCipher {
 
             cipher.init(
                 Cipher.DECRYPT_MODE,
-                SecretKeySpec(fileKey, KEY_ALGORITHM),
+                fileKeySpec,
                 GCMParameterSpec(GCM_TAG_BITS, nonceScratch),
             )
             cipher.updateAAD(aadScratch)
@@ -474,6 +483,7 @@ object ChunkedStreamCipher {
         fileId: String,
         purpose: String,
         chunkSize: Int,
+        stagingDir: File?,
         onProgress: (Long) -> Unit,
     ): Long {
         val readBuf = ByteArray(chunkSize)
@@ -506,7 +516,16 @@ object ChunkedStreamCipher {
                         stagedLength += n
                     } else {
                         if (tempOut == null) {
-                            tempFile = Files.createTempFile("vlt-stage-", ".tmp").toFile()
+                            if (stagingDir == null) {
+                                throw IllegalArgumentException(
+                                    "Unknown-length stream exceeds in-memory limit; " +
+                                        "pass knownPlaintextLength or a private stagingDir",
+                                )
+                            }
+                            require(stagingDir.isDirectory) {
+                                "stagingDir must be an existing directory: ${stagingDir.absolutePath}"
+                            }
+                            tempFile = File.createTempFile("vlt-stage-", ".tmp", stagingDir)
                             tempKey = KeyDerivation.generateRandomBytes(KeyDerivation.KEY_LENGTH_BYTES)
                             tempNoncePrefix = KeyDerivation.generateRandomBytes(NONCE_PREFIX_SIZE)
                             tempKeySpec = SecretKeySpec(tempKey, KEY_ALGORITHM)
@@ -517,6 +536,9 @@ object ChunkedStreamCipher {
                             try {
                                 var off = 0
                                 while (off < existing.size) {
+                                    require(tempChunkCount < MAX_CHUNK_COUNT) {
+                                        "Stream exceeds maximum addressable VLTV chunk count ($MAX_CHUNK_COUNT)"
+                                    }
                                     val len = minOf(chunkSize, existing.size - off)
                                     writeEphemeralChunk(
                                         tempOut,
@@ -536,6 +558,9 @@ object ChunkedStreamCipher {
                             }
                         }
 
+                        require(tempChunkCount < MAX_CHUNK_COUNT) {
+                            "Stream exceeds maximum addressable VLTV chunk count ($MAX_CHUNK_COUNT)"
+                        }
                         writeEphemeralChunk(
                             tempOut,
                             tempCipher,
@@ -695,6 +720,12 @@ object ChunkedStreamCipher {
                 }
             }
 
+            if (totalWritten != plaintextLength) {
+                throw IOException(
+                    "Staged plaintext length mismatch: expected $plaintextLength, got $totalWritten",
+                )
+            }
+
             output.flush()
             totalWritten
         } finally {
@@ -708,10 +739,10 @@ object ChunkedStreamCipher {
     }
 
     private fun resolveRemainingLength(input: InputStream): Long? {
-        return when (input) {
-            is ByteArrayInputStream -> input.available().toLong()
-            is FileInputStream -> try {
-                val ch = input.channel
+        return when {
+            input is ByteArrayInputStream -> input.available().toLong()
+            input.javaClass == FileInputStream::class.java -> try {
+                val ch = (input as FileInputStream).channel
                 val remaining = ch.size() - ch.position()
                 if (remaining >= 0L) remaining else null
             } catch (_: IOException) {

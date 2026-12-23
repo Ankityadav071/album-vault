@@ -320,14 +320,38 @@ class ChunkedStreamCipherTest {
             assertArrayEquals(plaintext, readAll(reader))
         }
 
-        // Unknown-length stream exceeding 4 MB in-memory stage limit (ephemeral encrypted temp file path)
+        // Unknown-length stream exceeding 4 MB with stagingDir == null throws without touching java.io.tmpdir
         val largePlaintext = deterministicBytes(4 * 1024 * 1024 + 12_345)
+        val tmpDir = File(checkNotNull(System.getProperty("java.io.tmpdir")))
+        val stageFilesBefore = tmpDir.listFiles { _, name -> name.startsWith("vlt-stage-") }?.toSet().orEmpty()
+        val outLargeFail = tempFolder.newFile("from-large-fail.bin")
+        val largeUnknownStreamFail = object : java.io.FilterInputStream(ByteArrayInputStream(largePlaintext)) {}
+        try {
+            outLargeFail.outputStream().use { output ->
+                ChunkedStreamCipher.encryptStream(largeUnknownStreamFail, output, dek, fileId = "unk-large-fail")
+            }
+            fail("Expected IllegalArgumentException when stagingDir is null for unknown-length stream > 4 MB")
+        } catch (_: IllegalArgumentException) {
+            // expected
+        }
+        val stageFilesAfter = tmpDir.listFiles { _, name -> name.startsWith("vlt-stage-") }?.toSet().orEmpty()
+        assertEquals(stageFilesBefore, stageFilesAfter)
+
+        // Unknown-length stream exceeding 4 MB with explicit stagingDir succeeds and leaves zero stage files
+        val stagingDir = tempFolder.newFolder("staging")
         val outLarge = tempFolder.newFile("from-large-unknown.bin")
         val largeUnknownStream = object : java.io.FilterInputStream(ByteArrayInputStream(largePlaintext)) {}
         val largeLen = outLarge.outputStream().use { output ->
-            ChunkedStreamCipher.encryptStream(largeUnknownStream, output, dek, fileId = "unk-large-vid")
+            ChunkedStreamCipher.encryptStream(
+                largeUnknownStream,
+                output,
+                dek,
+                fileId = "unk-large-vid",
+                stagingDir = stagingDir,
+            )
         }
         assertEquals(largePlaintext.size.toLong(), largeLen)
+        assertTrue(stagingDir.listFiles().orEmpty().isEmpty())
         assertTrue(
             ChunkedStreamCipher.verifyFile(
                 outLarge,
@@ -338,6 +362,76 @@ class ChunkedStreamCipherTest {
         )
         ChunkedStreamCipher.ChunkReader(outLarge, dek, fileId = "unk-large-vid").use { reader ->
             assertArrayEquals(largePlaintext, readAll(reader))
+        }
+    }
+
+    @Test
+    fun slicedFileInputStreamSubclassAndKnownPlaintextLength() {
+        val dek = VaultCipher.generateDek()
+        val backing = deterministicBytes(100_000)
+        val sliceLen = 20_000
+        val backingFile = tempFolder.newFile("backing.bin").apply { writeBytes(backing) }
+
+        // Simulates AssetFileDescriptor.AutoCloseInputStream: subclass of FileInputStream
+        // whose channel.size() is larger than the readable slice.
+        class SlicedFileInputStream(file: File, private val limit: Long) : java.io.FileInputStream(file) {
+            private var remaining = limit
+            override fun read(): Int {
+                if (remaining <= 0L) return -1
+                val b = super.read()
+                if (b != -1) remaining--
+                return b
+            }
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (remaining <= 0L) return -1
+                val n = super.read(b, off, minOf(len.toLong(), remaining).toInt())
+                if (n > 0) remaining -= n
+                return n
+            }
+        }
+
+        // Without knownPlaintextLength: subclass must NOT trust channel.size() (must fall back & succeed)
+        val outAuto = tempFolder.newFile("slice-auto.bin")
+        val autoLen = SlicedFileInputStream(backingFile, sliceLen.toLong()).use { input ->
+            outAuto.outputStream().use { output ->
+                ChunkedStreamCipher.encryptStream(input, output, dek, fileId = "slice-auto")
+            }
+        }
+        assertEquals(sliceLen.toLong(), autoLen)
+        ChunkedStreamCipher.ChunkReader(outAuto, dek, fileId = "slice-auto").use { reader ->
+            assertArrayEquals(backing.copyOfRange(0, sliceLen), readAll(reader))
+        }
+
+        // With explicit knownPlaintextLength: single-pass path works directly
+        val outExplicit = tempFolder.newFile("slice-explicit.bin")
+        val explicitLen = SlicedFileInputStream(backingFile, sliceLen.toLong()).use { input ->
+            outExplicit.outputStream().use { output ->
+                ChunkedStreamCipher.encryptStream(
+                    input,
+                    output,
+                    dek,
+                    fileId = "slice-explicit",
+                    knownPlaintextLength = sliceLen.toLong(),
+                )
+            }
+        }
+        assertEquals(sliceLen.toLong(), explicitLen)
+        ChunkedStreamCipher.ChunkReader(outExplicit, dek, fileId = "slice-explicit").use { reader ->
+            assertArrayEquals(backing.copyOfRange(0, sliceLen), readAll(reader))
+        }
+
+        // Negative knownPlaintextLength is rejected
+        try {
+            ChunkedStreamCipher.encryptStream(
+                ByteArrayInputStream(ByteArray(0)),
+                ByteArrayOutputStream(),
+                dek,
+                fileId = "neg-len",
+                knownPlaintextLength = -1L,
+            )
+            fail("Expected IllegalArgumentException for negative knownPlaintextLength")
+        } catch (_: IllegalArgumentException) {
+            // expected
         }
     }
 }
