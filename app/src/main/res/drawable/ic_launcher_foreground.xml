@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Shielded vault lock silhouette -->
+    <path
+        android:fillColor="#E2E8F0"
+        android:pathData="M54,24 C43,24 36,31 36,41 L36,47 L33,47 C29.7,47 27,49.7 27,53 L27,76 C27,79.3 29.7,82 33,82 L75,82 C78.3,82 81,79.3 81,76 L81,53 C81,49.7 78.3,47 75,47 L72,47 L72,41 C72,31 65,24 54,24 Z M54,31 C61.2,31 65,35.2 65,41 L65,47 L43,47 L43,41 C43,35.2 46.8,31 54,31 Z M54,58 C57.3,58 60,60.7 60,64 C60,66.2 58.8,68.1 57,69.2 L57,74 L51,74 L51,69.2 C49.2,68.1 48,66.2 48,64 C48,60.7 50.7,58 54,58 Z" />
+</vector>

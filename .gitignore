@@ -1,0 +1,25 @@
+# Signing and secrets (never commit)
+keystore.properties
+*.jks
+*.keystore
+
+# Local SDK and IDE files
+local.properties
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Gradle and build outputs
+.gradle/
+build/
+**/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.log
