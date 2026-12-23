@@ -41,6 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Cipher
 
 enum class ScreenState {
@@ -66,6 +67,7 @@ data class VaultUiState(
     val biometricAvailable: Boolean = false,
     val biometricInvalidatedNote: String? = null,
     val changePinError: String? = null,
+    val setupError: String? = null,
 )
 
 class VaultViewModel(
@@ -81,6 +83,7 @@ class VaultViewModel(
     private val _uiState = MutableStateFlow(VaultUiState())
     val uiState: StateFlow<VaultUiState> = _uiState.asStateFlow()
 
+    private val lockEpoch = AtomicLong(0L)
     private var cooldownTickerJob: Job? = null
 
     init {
@@ -192,12 +195,32 @@ class VaultViewModel(
     }
 
     private fun transitionToLocked() {
+        val epoch = lockEpoch.incrementAndGet()
+        cooldownTickerJob?.cancel()
+        _uiState.update {
+            it.copy(
+                screenState = ScreenState.LOCKED,
+                index = VaultIndex(),
+                pendingDeletes = emptyList(),
+                toastMessage = null,
+                importProgress = null,
+                lockError = null,
+                changePinError = null,
+                backupStatus = null,
+                setupError = null,
+                isBusy = false,
+                busyLabel = null,
+            )
+        }
         viewModelScope.launch {
             val header = withContext(Dispatchers.IO) {
                 runCatching { repository.readHeader() }.getOrNull()
             } ?: _uiState.value.header
             val bioAvailable = withContext(Dispatchers.IO) {
                 biometricKeyManager.isStrongBiometricAvailable()
+            }
+            if (session.isUnlocked || lockEpoch.get() != epoch) {
+                return@launch
             }
             val remainingMs = header?.let {
                 LockoutManager.remainingCooldownMs(
@@ -207,24 +230,24 @@ class VaultViewModel(
                 )
             } ?: 0L
             _uiState.update {
-                it.copy(
-                    screenState = ScreenState.LOCKED,
-                    header = header,
-                    index = VaultIndex(),
-                    pendingDeletes = emptyList(),
-                    lockError = null,
-                    cooldownRemainingMs = remainingMs,
-                    biometricAvailable = bioAvailable,
-                    changePinError = null,
-                    backupStatus = null,
-                )
+                if (session.isUnlocked || lockEpoch.get() != epoch) {
+                    it
+                } else {
+                    it.copy(
+                        header = header,
+                        cooldownRemainingMs = remainingMs,
+                        biometricAvailable = bioAvailable,
+                    )
+                }
             }
-            if (header != null && remainingMs > 0L) {
+            if (!session.isUnlocked && lockEpoch.get() == epoch && header != null && remainingMs > 0L) {
                 startCooldownTicker(header)
-            } else {
-                cooldownTickerJob?.cancel()
             }
         }
+    }
+
+    fun clearSetupError() {
+        _uiState.update { it.copy(setupError = null) }
     }
 
     fun setupVault(
@@ -232,12 +255,32 @@ class VaultViewModel(
         enableBiometricAfterSetup: Boolean,
         onReadyForBiometricEnroll: () -> Unit,
     ) {
+        val startEpoch = lockEpoch.get()
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, busyLabel = "Creating encrypted vault…") }
+            _uiState.update {
+                it.copy(
+                    isBusy = true,
+                    busyLabel = "Creating encrypted vault…",
+                    setupError = null,
+                )
+            }
             try {
                 val (header, index) = withContext(Dispatchers.IO) {
                     repository.setupVault(pin)
+                    if (lockEpoch.get() != startEpoch) {
+                        session.lock()
+                        return@withContext null
+                    }
                     repository.readHeader() to repository.loadIndex()
+                } ?: run {
+                    session.lock()
+                    transitionToLocked()
+                    return@launch
+                }
+                if (lockEpoch.get() != startEpoch) {
+                    session.lock()
+                    transitionToLocked()
+                    return@launch
                 }
                 cooldownTickerJob?.cancel()
                 _uiState.update {
@@ -249,6 +292,7 @@ class VaultViewModel(
                         cooldownRemainingMs = 0L,
                         isBusy = false,
                         busyLabel = null,
+                        setupError = null,
                         showCloudTip = !header.seenCloudTip,
                         toastMessage = "Vault created.",
                     )
@@ -259,12 +303,14 @@ class VaultViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        busyLabel = null,
-                        toastMessage = e.message ?: "Failed to create vault.",
-                    )
+                if (lockEpoch.get() == startEpoch) {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyLabel = null,
+                            setupError = e.message ?: "Failed to create vault. Please try again.",
+                        )
+                    }
                 }
             } finally {
                 KeyDerivation.zeroize(pin)
@@ -273,18 +319,37 @@ class VaultViewModel(
     }
 
     fun unlockWithPin(pin: CharArray) {
+        val startEpoch = lockEpoch.get()
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, busyLabel = "Unlocking…", lockError = null) }
             try {
                 val result = withContext(Dispatchers.IO) {
                     repository.unlockWithPin(pin)
                 }
+                if (lockEpoch.get() != startEpoch) {
+                    if (result is UnlockResult.Success) {
+                        session.lock()
+                    }
+                    return@launch
+                }
                 val header = withContext(Dispatchers.IO) {
                     runCatching { repository.readHeader() }.getOrNull()
                 }
+                if (lockEpoch.get() != startEpoch) {
+                    if (result is UnlockResult.Success) {
+                        session.lock()
+                    }
+                    return@launch
+                }
                 when (result) {
                     is UnlockResult.Success -> {
-                        val index = withContext(Dispatchers.IO) { repository.loadIndex() }
+                        val index = withContext(Dispatchers.IO) {
+                            if (lockEpoch.get() != startEpoch) null else repository.loadIndex()
+                        }
+                        if (index == null || lockEpoch.get() != startEpoch) {
+                            session.lock()
+                            return@launch
+                        }
                         cooldownTickerJob?.cancel()
                         _uiState.update {
                             it.copy(
@@ -341,12 +406,14 @@ class VaultViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        busyLabel = null,
-                        lockError = e.message ?: "Unable to unlock vault.",
-                    )
+                if (lockEpoch.get() == startEpoch) {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyLabel = null,
+                            lockError = e.message ?: "Unable to unlock vault.",
+                        )
+                    }
                 }
             } finally {
                 KeyDerivation.zeroize(pin)
@@ -421,15 +488,29 @@ class VaultViewModel(
     }
 
     fun unlockWithBiometricCipher(cipher: Cipher) {
+        val startEpoch = lockEpoch.get()
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, busyLabel = "Unlocking…", lockError = null) }
             try {
                 val ok = withContext(Dispatchers.IO) {
                     repository.unlockWithBiometricCipher(cipher)
                 }
+                if (lockEpoch.get() != startEpoch) {
+                    if (ok) {
+                        session.lock()
+                    }
+                    return@launch
+                }
                 if (ok) {
-                    val header = withContext(Dispatchers.IO) { repository.readHeader() }
-                    val index = withContext(Dispatchers.IO) { repository.loadIndex() }
+                    val headerAndIndex = withContext(Dispatchers.IO) {
+                        if (lockEpoch.get() != startEpoch) null
+                        else repository.readHeader() to repository.loadIndex()
+                    }
+                    if (headerAndIndex == null || lockEpoch.get() != startEpoch) {
+                        session.lock()
+                        return@launch
+                    }
+                    val (header, index) = headerAndIndex
                     cooldownTickerJob?.cancel()
                     _uiState.update {
                         it.copy(
@@ -457,12 +538,14 @@ class VaultViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        busyLabel = null,
-                        lockError = "Fingerprint unlock failed. Please enter your PIN.",
-                    )
+                if (lockEpoch.get() == startEpoch) {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyLabel = null,
+                            lockError = "Fingerprint unlock failed. Please enter your PIN.",
+                        )
+                    }
                 }
             }
         }
@@ -888,6 +971,7 @@ class VaultViewModel(
         passphrase: CharArray,
         newDevicePin: CharArray,
     ) {
+        val startEpoch = lockEpoch.get()
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -897,7 +981,7 @@ class VaultViewModel(
                 )
             }
             try {
-                val (header, index) = withContext(Dispatchers.IO) {
+                val restored = withContext(Dispatchers.IO) {
                     val input = contentResolver.openInputStream(uri)
                         ?: throw IOException("Unable to open backup file.")
                     input.use { stream ->
@@ -906,9 +990,11 @@ class VaultViewModel(
                             newDevicePin = newDevicePin,
                             input = stream,
                             onProgress = { bytes ->
-                                val mb = bytes / (1024L * 1024L)
-                                _uiState.update {
-                                    it.copy(busyLabel = "Restoring backup… ${mb} MB")
+                                if (lockEpoch.get() == startEpoch) {
+                                    val mb = bytes / (1024L * 1024L)
+                                    _uiState.update {
+                                        it.copy(busyLabel = "Restoring backup… ${mb} MB")
+                                    }
                                 }
                             },
                         )
@@ -916,8 +1002,18 @@ class VaultViewModel(
                     // Restored header has biometricWrap = null and a fresh DEK; drop old keystore key.
                     runCatching { biometricKeyManager.deleteKey() }
                     thumbnailCache.clear()
+                    if (lockEpoch.get() != startEpoch) {
+                        session.lock()
+                        return@withContext null
+                    }
                     repository.readHeader() to repository.loadIndex()
                 }
+                if (restored == null || lockEpoch.get() != startEpoch) {
+                    session.lock()
+                    transitionToLocked()
+                    return@launch
+                }
+                val (header, index) = restored
                 cooldownTickerJob?.cancel()
                 _uiState.update {
                     it.copy(
@@ -936,22 +1032,26 @@ class VaultViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: BackupArchive.BackupException) {
-                _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        busyLabel = null,
-                        backupStatus = "Restore failed: ${e.message}",
-                        toastMessage = e.message ?: "Restore failed.",
-                    )
+                if (lockEpoch.get() == startEpoch) {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyLabel = null,
+                            backupStatus = "Restore failed: ${e.message}",
+                            toastMessage = e.message ?: "Restore failed.",
+                        )
+                    }
                 }
             } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        busyLabel = null,
-                        backupStatus = "Restore failed: ${e.message ?: "unknown error"}",
-                        toastMessage = "Backup restore failed.",
-                    )
+                if (lockEpoch.get() == startEpoch) {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyLabel = null,
+                            backupStatus = "Restore failed: ${e.message ?: "unknown error"}",
+                            toastMessage = "Backup restore failed.",
+                        )
+                    }
                 }
             } finally {
                 KeyDerivation.zeroize(passphrase)

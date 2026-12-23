@@ -101,6 +101,8 @@ fun VaultNavHost(
                 SetupScreen(
                     biometricAvailable = uiState.biometricAvailable,
                     isBusy = uiState.isBusy,
+                    setupError = uiState.setupError,
+                    onClearSetupError = { viewModel.clearSetupError() },
                     onCreateVault = { pin, enableBiometric ->
                         viewModel.setupVault(
                             pin = pin,

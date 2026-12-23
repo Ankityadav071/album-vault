@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +61,8 @@ private enum class SetupStep {
 fun SetupScreen(
     biometricAvailable: Boolean,
     isBusy: Boolean,
+    setupError: String?,
+    onClearSetupError: () -> Unit,
     onCreateVault: (pin: CharArray, enableBiometric: Boolean) -> Unit,
 ) {
     var step by remember { mutableStateOf(SetupStep.CREATE_PIN) }
@@ -70,6 +73,18 @@ fun SetupScreen(
     var errorText by remember { mutableStateOf<String?>(null) }
     var acknowledgedDataLoss by remember { mutableStateOf(false) }
     var optInBiometric by remember { mutableStateOf(false) }
+
+    LaunchedEffect(setupError) {
+        if (setupError != null) {
+            KeyDerivation.zeroize(firstPinBuf)
+            KeyDerivation.zeroize(confirmPinBuf)
+            firstPinLen = 0
+            confirmPinLen = 0
+            errorText = setupError
+            step = SetupStep.CREATE_PIN
+            onClearSetupError()
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -384,9 +399,14 @@ fun SetupScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp),
-                        enabled = acknowledgedDataLoss && !isBusy,
+                        enabled = acknowledgedDataLoss && !isBusy && firstPinLen >= MIN_PIN_LENGTH,
                         shape = RoundedCornerShape(16.dp),
                         onClick = {
+                            if (firstPinLen < MIN_PIN_LENGTH) {
+                                errorText = "Please enter your PIN again."
+                                step = SetupStep.CREATE_PIN
+                                return@Button
+                            }
                             val pinCopy = firstPinBuf.copyOfRange(0, firstPinLen)
                             KeyDerivation.zeroize(firstPinBuf)
                             KeyDerivation.zeroize(confirmPinBuf)

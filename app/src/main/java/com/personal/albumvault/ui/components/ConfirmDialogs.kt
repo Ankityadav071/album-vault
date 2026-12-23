@@ -531,6 +531,10 @@ fun BackupExportPassphraseDialog(
                     label = { Text("Backup passphrase (min $minLen chars)") },
                     singleLine = true,
                     visualTransformation = visual,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        autoCorrectEnabled = false,
+                    ),
                     trailingIcon = {
                         IconButton(onClick = { showText = !showText }) {
                             Icon(
@@ -547,6 +551,10 @@ fun BackupExportPassphraseDialog(
                     label = { Text("Confirm backup passphrase") },
                     singleLine = true,
                     visualTransformation = visual,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        autoCorrectEnabled = false,
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (error != null) {
@@ -651,6 +659,10 @@ fun BackupRestoreDialog(
                     label = { Text("Backup passphrase") },
                     singleLine = true,
                     visualTransformation = if (showPassphrase) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        autoCorrectEnabled = false,
+                    ),
                     trailingIcon = {
                         IconButton(onClick = { showPassphrase = !showPassphrase }) {
                             Icon(
