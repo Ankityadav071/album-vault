@@ -418,6 +418,15 @@ object BackupArchive {
                 }
             }
 
+            // Strip source-device pendingDeletes so MediaStore row IDs cannot collide on a restored device.
+            if (index.pendingDeletes.isNotEmpty()) {
+                IndexStore(stagingDir).saveAtomic(index.copy(pendingDeletes = emptyList()), restoredDek)
+                val prevIndexFile = File(stagingDir, "$INDEX_FILE_NAME.prev")
+                if (prevIndexFile.exists() && !prevIndexFile.delete()) {
+                    throw BackupException("Failed to remove staged backup index containing stale pending deletes")
+                }
+            }
+
             // Wrap restored DEK with the new device PIN and write header.json into stagingDir
             val pinSalt = KeyDerivation.generateRandomBytes(KeyDerivation.SALT_LENGTH_BYTES)
             pinKek = KeyDerivation.deriveKek(pinCopy, pinSalt, kdfIterations)

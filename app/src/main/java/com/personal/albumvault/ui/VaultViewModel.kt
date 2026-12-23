@@ -302,6 +302,9 @@ class VaultViewModel(
                     onReadyForBiometricEnroll()
                 }
             } catch (e: CancellationException) {
+                if (lockEpoch.get() == startEpoch) {
+                    _uiState.update { it.copy(isBusy = false, busyLabel = null) }
+                }
                 throw e
             } catch (e: Exception) {
                 if (lockEpoch.get() == startEpoch) {
@@ -405,6 +408,9 @@ class VaultViewModel(
                     }
                 }
             } catch (e: CancellationException) {
+                if (lockEpoch.get() == startEpoch) {
+                    _uiState.update { it.copy(isBusy = false, busyLabel = null) }
+                }
                 throw e
             } catch (e: Exception) {
                 if (lockEpoch.get() == startEpoch) {
@@ -537,6 +543,9 @@ class VaultViewModel(
                     }
                 }
             } catch (e: CancellationException) {
+                if (lockEpoch.get() == startEpoch) {
+                    _uiState.update { it.copy(isBusy = false, busyLabel = null) }
+                }
                 throw e
             } catch (_: Exception) {
                 if (lockEpoch.get() == startEpoch) {
@@ -601,41 +610,52 @@ class VaultViewModel(
     }
 
     fun createAlbum(name: String, onCreated: ((VaultAlbum) -> Unit)? = null) {
+        val startEpoch = lockEpoch.get()
         viewModelScope.launch {
             try {
                 val (album, index) = withContext(Dispatchers.IO) {
                     val created = repository.createAlbum(name)
                     created to repository.loadIndex()
                 }
-                updateIndexIfUnlocked(index)
-                _uiState.update { it.copy(toastMessage = "Album \"${album.name}\" created.") }
-                onCreated?.invoke(album)
+                if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                    updateIndexIfUnlocked(index)
+                    _uiState.update { it.copy(toastMessage = "Album \"${album.name}\" created.") }
+                    onCreated?.invoke(album)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _uiState.update { it.copy(toastMessage = e.message ?: "Failed to create album.") }
+                if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                    _uiState.update { it.copy(toastMessage = e.message ?: "Failed to create album.") }
+                }
             }
         }
     }
 
     fun renameAlbum(albumId: String, newName: String) {
+        val startEpoch = lockEpoch.get()
         viewModelScope.launch {
             try {
                 val index = withContext(Dispatchers.IO) {
                     repository.renameAlbum(albumId, newName)
                     repository.loadIndex()
                 }
-                updateIndexIfUnlocked(index)
-                _uiState.update { it.copy(toastMessage = "Album renamed.") }
+                if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                    updateIndexIfUnlocked(index)
+                    _uiState.update { it.copy(toastMessage = "Album renamed.") }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _uiState.update { it.copy(toastMessage = e.message ?: "Failed to rename album.") }
+                if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                    _uiState.update { it.copy(toastMessage = e.message ?: "Failed to rename album.") }
+                }
             }
         }
     }
 
     fun deleteAlbum(albumId: String, moveItemsToAlbumId: String?, onDeleted: () -> Unit = {}) {
+        val startEpoch = lockEpoch.get()
         viewModelScope.launch {
             try {
                 val deletedIds = _uiState.value.index.items
@@ -648,42 +668,52 @@ class VaultViewModel(
                     }
                     repository.loadIndex()
                 }
-                updateIndexIfUnlocked(index)
-                _uiState.update { it.copy(toastMessage = "Album deleted.") }
-                onDeleted()
+                if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                    updateIndexIfUnlocked(index)
+                    _uiState.update { it.copy(toastMessage = "Album deleted.") }
+                    onDeleted()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _uiState.update { it.copy(toastMessage = e.message ?: "Failed to delete album.") }
+                if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                    _uiState.update { it.copy(toastMessage = e.message ?: "Failed to delete album.") }
+                }
             }
         }
     }
 
     fun moveItems(mediaIds: Set<String>, targetAlbumId: String, onDone: () -> Unit = {}) {
         if (mediaIds.isEmpty()) return
+        val startEpoch = lockEpoch.get()
         viewModelScope.launch {
             try {
                 val index = withContext(Dispatchers.IO) {
                     repository.moveItems(mediaIds, targetAlbumId)
                     repository.loadIndex()
                 }
-                updateIndexIfUnlocked(index)
-                _uiState.update {
-                    it.copy(
-                        toastMessage = "Moved ${mediaIds.size} ${if (mediaIds.size == 1) "item" else "items"}.",
-                    )
+                if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                    updateIndexIfUnlocked(index)
+                    _uiState.update {
+                        it.copy(
+                            toastMessage = "Moved ${mediaIds.size} ${if (mediaIds.size == 1) "item" else "items"}.",
+                        )
+                    }
+                    onDone()
                 }
-                onDone()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _uiState.update { it.copy(toastMessage = e.message ?: "Failed to move items.") }
+                if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                    _uiState.update { it.copy(toastMessage = e.message ?: "Failed to move items.") }
+                }
             }
         }
     }
 
     fun deleteItems(mediaIds: Set<String>, onDone: () -> Unit = {}) {
         if (mediaIds.isEmpty()) return
+        val startEpoch = lockEpoch.get()
         viewModelScope.launch {
             try {
                 val index = withContext(Dispatchers.IO) {
@@ -691,17 +721,21 @@ class VaultViewModel(
                     mediaIds.forEach(thumbnailCache::remove)
                     repository.loadIndex()
                 }
-                updateIndexIfUnlocked(index)
-                _uiState.update {
-                    it.copy(
-                        toastMessage = "Deleted ${mediaIds.size} ${if (mediaIds.size == 1) "item" else "items"}.",
-                    )
+                if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                    updateIndexIfUnlocked(index)
+                    _uiState.update {
+                        it.copy(
+                            toastMessage = "Deleted ${mediaIds.size} ${if (mediaIds.size == 1) "item" else "items"}.",
+                        )
+                    }
+                    onDone()
                 }
-                onDone()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _uiState.update { it.copy(toastMessage = e.message ?: "Failed to delete items.") }
+                if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                    _uiState.update { it.copy(toastMessage = e.message ?: "Failed to delete items.") }
+                }
             }
         }
     }
@@ -712,6 +746,7 @@ class VaultViewModel(
         onDone: () -> Unit = {},
     ) {
         if (items.isEmpty()) return
+        val startEpoch = lockEpoch.get()
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -724,21 +759,22 @@ class VaultViewModel(
                     items = items,
                     removeFromVault = removeFromVault,
                     onProgress = { current, total ->
-                        _uiState.update {
-                            it.copy(busyLabel = "Restoring $current of $total…")
+                        _uiState.update { state ->
+                            if (lockEpoch.get() == startEpoch && session.isUnlocked && state.isBusy) {
+                                state.copy(busyLabel = "Restoring $current of $total…")
+                            } else {
+                                state
+                            }
                         }
                     },
                 )
                 if (removeFromVault) {
                     result.succeededIds.forEach(thumbnailCache::remove)
                 }
-                val index = if (session.isUnlocked) {
+                val index = if (lockEpoch.get() == startEpoch && session.isUnlocked) {
                     withContext(Dispatchers.IO) { repository.loadIndex() }
                 } else {
                     null
-                }
-                if (index != null) {
-                    updateIndexIfUnlocked(index)
                 }
                 val message = buildString {
                     val verb = if (removeFromVault) "Moved back" else "Saved copy of"
@@ -749,21 +785,36 @@ class VaultViewModel(
                     }
                     append(".")
                 }
-                _uiState.update {
-                    it.copy(isBusy = false, busyLabel = null, toastMessage = message)
+                if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                    if (index != null) {
+                        updateIndexIfUnlocked(index)
+                    }
+                    _uiState.update {
+                        it.copy(isBusy = false, busyLabel = null, toastMessage = message)
+                    }
+                    onDone()
+                } else {
+                    if (lockEpoch.get() == startEpoch) {
+                        _uiState.update { it.copy(isBusy = false, busyLabel = null) }
+                    }
+                    syncLockStateFromSession()
                 }
-                syncLockStateFromSession()
-                onDone()
             } catch (e: CancellationException) {
-                _uiState.update { it.copy(isBusy = false, busyLabel = null) }
+                if (lockEpoch.get() == startEpoch) {
+                    _uiState.update { it.copy(isBusy = false, busyLabel = null) }
+                }
                 throw e
             } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        busyLabel = null,
-                        toastMessage = e.message ?: "Restore failed.",
-                    )
+                if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyLabel = null,
+                            toastMessage = e.message ?: "Restore failed.",
+                        )
+                    }
+                } else if (lockEpoch.get() == startEpoch) {
+                    _uiState.update { it.copy(isBusy = false, busyLabel = null) }
                 }
             }
         }
@@ -786,21 +837,27 @@ class VaultViewModel(
 
     fun dismissAllPendingDeletes() {
         if (!session.isUnlocked) return
+        val startEpoch = lockEpoch.get()
         viewModelScope.launch {
             try {
                 val index = withContext(Dispatchers.IO) {
                     repository.dismissAllPendingDeletes()
                     repository.loadIndex()
                 }
-                updateIndexIfUnlocked(index)
-                _uiState.update { it.copy(toastMessage = "Reminder dismissed.") }
+                if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                    updateIndexIfUnlocked(index)
+                    _uiState.update { it.copy(toastMessage = "Reminder dismissed.") }
+                }
             } catch (_: Exception) {
-                _uiState.update { it.copy(toastMessage = "Could not dismiss reminder.") }
+                if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                    _uiState.update { it.copy(toastMessage = "Could not dismiss reminder.") }
+                }
             }
         }
     }
 
     fun changePin(currentPin: CharArray, newPin: CharArray, onSuccess: () -> Unit) {
+        val startEpoch = lockEpoch.get()
         viewModelScope.launch {
             _uiState.update { it.copy(changePinError = null) }
             val preHeader = withContext(Dispatchers.IO) {
@@ -875,6 +932,9 @@ class VaultViewModel(
                     }
                 }
             } catch (e: CancellationException) {
+                if (lockEpoch.get() == startEpoch) {
+                    _uiState.update { it.copy(isBusy = false, busyLabel = null) }
+                }
                 throw e
             } catch (e: Exception) {
                 _uiState.update {
@@ -916,6 +976,7 @@ class VaultViewModel(
     }
 
     fun exportBackup(contentResolver: ContentResolver, uri: Uri, passphrase: CharArray) {
+        val startEpoch = lockEpoch.get()
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -934,31 +995,46 @@ class VaultViewModel(
                             output = stream,
                             onProgress = { written, total ->
                                 val pct = if (total > 0L) ((written * 100L) / total).toInt().coerceIn(0, 100) else 0
-                                _uiState.update {
-                                    it.copy(busyLabel = "Exporting backup… $pct%")
+                                _uiState.update { state ->
+                                    if (lockEpoch.get() == startEpoch && session.isUnlocked && state.isBusy) {
+                                        state.copy(busyLabel = "Exporting backup… $pct%")
+                                    } else {
+                                        state
+                                    }
                                 }
                             },
                         )
                     }
                 }
-                _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        busyLabel = null,
-                        backupStatus = "Backup exported successfully.",
-                        toastMessage = "Encrypted backup exported.",
-                    )
+                if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyLabel = null,
+                            backupStatus = "Backup exported successfully.",
+                            toastMessage = "Encrypted backup exported.",
+                        )
+                    }
+                } else if (lockEpoch.get() == startEpoch) {
+                    _uiState.update { it.copy(isBusy = false, busyLabel = null) }
                 }
             } catch (e: CancellationException) {
+                if (lockEpoch.get() == startEpoch) {
+                    _uiState.update { it.copy(isBusy = false, busyLabel = null) }
+                }
                 throw e
             } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        busyLabel = null,
-                        backupStatus = "Export failed: ${e.message ?: "unknown error"}",
-                        toastMessage = "Backup export failed.",
-                    )
+                if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyLabel = null,
+                            backupStatus = "Export failed: ${e.message ?: "unknown error"}",
+                            toastMessage = "Backup export failed.",
+                        )
+                    }
+                } else if (lockEpoch.get() == startEpoch) {
+                    _uiState.update { it.copy(isBusy = false, busyLabel = null) }
                 }
             } finally {
                 KeyDerivation.zeroize(passphrase)
@@ -1033,6 +1109,9 @@ class VaultViewModel(
                     )
                 }
             } catch (e: CancellationException) {
+                if (lockEpoch.get() == startEpoch) {
+                    _uiState.update { it.copy(isBusy = false, busyLabel = null) }
+                }
                 throw e
             } catch (e: BackupArchive.BackupException) {
                 if (lockEpoch.get() == startEpoch) {
@@ -1141,7 +1220,7 @@ class VaultViewModel(
                 },
                 onProgress = { progress ->
                     _uiState.update { state ->
-                        if (lockEpoch.get() == startEpoch) {
+                        if (lockEpoch.get() == startEpoch && state.isBusy) {
                             state.copy(
                                 importProgress = progress,
                                 isBusy = true,

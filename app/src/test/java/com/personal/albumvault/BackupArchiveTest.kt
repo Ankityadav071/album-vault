@@ -4,6 +4,7 @@ import com.personal.albumvault.core.crypto.KeyDerivation
 import com.personal.albumvault.core.crypto.VaultCipher
 import com.personal.albumvault.core.crypto.WrappedKey
 import com.personal.albumvault.core.model.MediaType
+import com.personal.albumvault.core.model.PendingDeleteEntry
 import com.personal.albumvault.core.model.VaultAlbum
 import com.personal.albumvault.core.model.VaultHeader
 import com.personal.albumvault.core.model.VaultIndex
@@ -592,5 +593,66 @@ class BackupArchiveTest {
         }
         assertNoTempDirs(target.rootDir)
         assertEquals(targetSnapshot.keys, snapshotDir(target.vaultDir).keys)
+    }
+
+    @Test
+    fun restoreClearsStalePendingDeletesWhileKeepingAlbumsAndItems() {
+        val source = seedVault("pending-src", mediaIds = listOf("media-1", "media-2"))
+        val indexWithPending = source.index.copy(
+            pendingDeletes = listOf(
+                PendingDeleteEntry(
+                    mediaId = "media-1",
+                    contentUri = "content://media/external/images/media/42",
+                    displayName = "file-0.bin",
+                ),
+                PendingDeleteEntry(
+                    mediaId = "media-2",
+                    contentUri = "content://media/external/video/media/99",
+                    displayName = "file-1.bin",
+                ),
+            ),
+        )
+        source.indexStore.saveAtomic(indexWithPending, source.dek)
+
+        val target = seedVault("pending-dst", mediaIds = listOf("old-1"))
+        val backupPassphrase = "PendingDeleteTestPassphrase".toCharArray()
+        val newPin = "567890".toCharArray()
+
+        val exportOut = ByteArrayOutputStream()
+        BackupArchive.exportBackup(
+            fileStore = source.fileStore,
+            dek = source.dek,
+            backupPassphrase = backupPassphrase,
+            output = exportOut,
+            kdfIterations = testKdfIterations,
+        )
+
+        val result = BackupArchive.restoreBackupOverwrite(
+            vaultRootDir = target.rootDir,
+            backupPassphrase = backupPassphrase,
+            newDevicePin = newPin,
+            input = ByteArrayInputStream(exportOut.toByteArray()),
+            freeSpaceBytesProvider = { Long.MAX_VALUE },
+            kdfIterations = testKdfIterations,
+        )
+
+        assertNoTempDirs(target.rootDir)
+        assertEquals(source.index.items.size, result.itemCount)
+        assertEquals(source.index.albums.size, result.albumCount)
+
+        val restoredIndex = target.indexStore.load(result.restoredDek)
+        assertTrue(
+            "Expected restored pendingDeletes to be empty, got ${restoredIndex.pendingDeletes}",
+            restoredIndex.pendingDeletes.isEmpty(),
+        )
+        assertEquals(source.index.albums, restoredIndex.albums)
+        assertEquals(source.index.items, restoredIndex.items)
+        assertFalse(
+            "index.bin.prev containing stale pendingDeletes must not remain after restore",
+            File(target.vaultDir, "index.bin.prev").exists(),
+        )
+        for ((id, bytes) in source.blobBytes) {
+            assertArrayEquals(bytes, target.fileStore.blobFile(id).readBytes())
+        }
     }
 }
