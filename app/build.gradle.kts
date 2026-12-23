@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.io.File
 import java.util.Properties
 import javax.xml.parsers.DocumentBuilderFactory
 import org.w3c.dom.Element
@@ -18,18 +19,39 @@ val keystoreProperties = Properties().apply {
 }
 
 fun signingProp(propKey: String, envKey: String): String? =
-    (keystoreProperties.getProperty(propKey) ?: System.getenv(envKey))?.takeIf { it.isNotBlank() }
+    keystoreProperties.getProperty(propKey)?.takeIf { it.isNotBlank() }
+        ?: System.getenv(envKey)?.takeIf { it.isNotBlank() }
 
 val releaseStorePath = signingProp("storeFile", "KEYSTORE_PATH")
 val releaseStorePassword = signingProp("storePassword", "KEYSTORE_PASSWORD")
 val releaseKeyAlias = signingProp("keyAlias", "KEY_ALIAS")
 val releaseKeyPassword = signingProp("keyPassword", "KEY_PASSWORD")
-val hasReleaseSigning = listOf(
-    releaseStorePath,
-    releaseStorePassword,
-    releaseKeyAlias,
-    releaseKeyPassword,
-).all { it != null } && file(releaseStorePath!!).exists()
+
+val releaseSigningEntries = listOf(
+    "storeFile / KEYSTORE_PATH" to releaseStorePath,
+    "storePassword / KEYSTORE_PASSWORD" to releaseStorePassword,
+    "keyAlias / KEY_ALIAS" to releaseKeyAlias,
+    "keyPassword / KEY_PASSWORD" to releaseKeyPassword,
+)
+val anyReleaseSigningSet = releaseSigningEntries.any { it.second != null }
+val releaseStoreFile: File? = if (anyReleaseSigningSet) {
+    val missing = releaseSigningEntries.filter { it.second == null }.map { it.first }
+    if (missing.isNotEmpty()) {
+        throw GradleException(
+            "Incomplete release signing configuration. Missing: ${missing.joinToString(", ")}. " +
+                "Set all four values in keystore.properties or environment variables, or unset all four to skip release signing.",
+        )
+    }
+    val resolved = rootProject.file(releaseStorePath!!)
+    if (!resolved.isFile) {
+        throw GradleException(
+            "Release keystore file not found at: ${resolved.absolutePath} (from storeFile/KEYSTORE_PATH=\"$releaseStorePath\").",
+        )
+    }
+    resolved
+} else {
+    null
+}
 
 android {
     namespace = "com.personal.albumvault"
@@ -46,9 +68,9 @@ android {
     }
 
     signingConfigs {
-        if (hasReleaseSigning) {
+        if (releaseStoreFile != null) {
             create("release") {
-                storeFile = file(releaseStorePath!!)
+                storeFile = releaseStoreFile
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
@@ -67,7 +89,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            if (hasReleaseSigning) {
+            if (releaseStoreFile != null) {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
