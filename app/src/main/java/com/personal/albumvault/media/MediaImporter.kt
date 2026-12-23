@@ -51,6 +51,7 @@ class MediaImporter(
         val fileStore = repository.fileStore
         fileStore.ensureDirectories()
         val stagingDir = File(fileStore.vaultDir, STAGING_DIR_NAME)
+        if (stagingDir.exists()) stagingDir.deleteRecursively()
 
         val imported = mutableListOf<VaultMediaItem>()
         val pendingDeletes = mutableListOf<PendingDeleteEntry>()

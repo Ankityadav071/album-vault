@@ -29,6 +29,14 @@ class MediaRestorer(
         val failedIds: List<String>,
     )
 
+    /**
+     * Exports the requested vault items back to `MediaStore`.
+     *
+     * Items reported in [RestoreItemResult.succeededIds] have already been flushed and published
+     * to `MediaStore`. If [removeFromVault] is `true`, vault deletion is attempted in `finally`,
+     * but a vault lock or deletion failure will never mask a [CancellationException] or discard
+     * the returned [RestoreItemResult].
+     */
     suspend fun unhideItems(
         items: List<VaultMediaItem>,
         removeFromVault: Boolean,
@@ -57,8 +65,13 @@ class MediaRestorer(
                 }
             }
         } finally {
-            if (removeFromVault && succeededIds.isNotEmpty()) {
-                repository.deleteItems(succeededIds.toSet())
+            if (removeFromVault && succeededIds.isNotEmpty() && repository.session.isUnlocked) {
+                try {
+                    repository.deleteItems(succeededIds.toSet())
+                } catch (_: Exception) {
+                    // Items in succeededIds are already flushed and published to MediaStore;
+                    // do not mask an unwinding CancellationException or discard RestoreItemResult.
+                }
             }
         }
 
