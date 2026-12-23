@@ -57,7 +57,7 @@ import com.personal.albumvault.ui.theme.VaultColors
 import com.personal.albumvault.ui.theme.VaultTextStyles
 
 const val MIN_PIN_LENGTH = 4
-const val MAX_PIN_LENGTH = 12
+const val MAX_PIN_LENGTH = 16
 
 @Composable
 fun PinDots(
@@ -68,6 +68,16 @@ fun PinDots(
     shakeTrigger: Int = 0,
 ) {
     val slotCount = maxOf(minVisibleSlots, enteredLength).coerceAtMost(MAX_PIN_LENGTH)
+    val dotSpacing = when {
+        slotCount <= 8 -> 14.dp
+        slotCount <= 12 -> 10.dp
+        else -> 7.dp
+    }
+    val dotSize = when {
+        slotCount <= 8 -> 13.dp
+        slotCount <= 12 -> 10.dp
+        else -> 8.dp
+    }
     val filledColor by animateColorAsState(
         targetValue = if (isError) VaultColors.Error else VaultColors.Primary,
         animationSpec = tween(160),
@@ -96,9 +106,9 @@ fun PinDots(
                 translationX = shakeOffset.value
             }
             .semantics {
-                contentDescription = "$enteredLength digits entered"
+                contentDescription = "$enteredLength of $MAX_PIN_LENGTH digits entered"
             },
-        horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(dotSpacing, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         repeat(slotCount) { index ->
@@ -116,7 +126,6 @@ fun PinDots(
                 animationSpec = tween(180),
                 label = "pinDotGlow",
             )
-            val dotSize = if (slotCount > 8) 11.dp else 13.dp
 
             Box(
                 modifier = Modifier

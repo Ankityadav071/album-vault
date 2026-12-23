@@ -1,7 +1,9 @@
 package com.personal.albumvault.ui.screens
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -72,7 +74,9 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -109,6 +113,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -190,6 +195,8 @@ fun ImporterScreen(
     }
 
     var accessLevel by remember { mutableStateOf(queryMediaAccessLevel(context)) }
+    var permissionRequestedOnce by remember { mutableStateOf(false) }
+    var permissionPermanentlyDenied by remember { mutableStateOf(false) }
     var mediaItems by remember { mutableStateOf<List<DeviceMediaItem>>(emptyList()) }
     var deviceAlbums by remember { mutableStateOf<List<DeviceAlbum>>(emptyList()) }
     var isScanning by remember { mutableStateOf(false) }
@@ -229,11 +236,26 @@ fun ImporterScreen(
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
-    ) {
+    ) { results ->
         viewModel.session.endExternalIntent()
-        accessLevel = queryMediaAccessLevel(context)
-        if (accessLevel != MediaAccessLevel.NONE) {
+        permissionRequestedOnce = true
+        val updated = queryMediaAccessLevel(context)
+        accessLevel = updated
+        if (updated != MediaAccessLevel.NONE) {
+            permissionPermanentlyDenied = false
             scanNonce++
+        } else {
+            val activity = context.findActivity()
+            val requestedPerms = if (results.isNotEmpty()) {
+                results.keys.toTypedArray()
+            } else {
+                requiredMediaPermissions()
+            }
+            val anyRationale = activity != null && requestedPerms.any { perm ->
+                ActivityCompat.shouldShowRequestPermissionRationale(activity, perm)
+            }
+            permissionPermanentlyDenied = activity != null && !anyRationale
+            viewModel.showMessage(mediaPermissionCopy().deniedFeedback)
         }
     }
 
@@ -241,14 +263,17 @@ fun ImporterScreen(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) {
         viewModel.session.endExternalIntent()
-        accessLevel = queryMediaAccessLevel(context)
-        if (accessLevel != MediaAccessLevel.NONE) {
+        val updated = queryMediaAccessLevel(context)
+        accessLevel = updated
+        permissionPermanentlyDenied = false
+        if (updated != MediaAccessLevel.NONE) {
             scanNonce++
         }
     }
 
     fun requestMediaPermissions() {
         val perms = requiredMediaPermissions()
+        permissionRequestedOnce = true
         viewModel.session.beginExternalIntent()
         try {
             permissionLauncher.launch(perms)
@@ -287,7 +312,10 @@ fun ImporterScreen(
                     val updated = queryMediaAccessLevel(context)
                     val changed = updated != accessLevel
                     accessLevel = updated
-                    if (changed && updated != MediaAccessLevel.NONE && !isImporting) {
+                    if (updated != MediaAccessLevel.NONE) {
+                        permissionPermanentlyDenied = false
+                    }
+                    if ((changed || updated == MediaAccessLevel.PARTIAL) && updated != MediaAccessLevel.NONE && !isImporting) {
                         scanNonce++
                     }
                 }
@@ -591,6 +619,8 @@ fun ImporterScreen(
 
                 if (accessLevel == MediaAccessLevel.NONE) {
                     PermissionRequiredContent(
+                        permissionRequestedOnce = permissionRequestedOnce,
+                        permissionPermanentlyDenied = permissionPermanentlyDenied,
                         onRequestPermission = ::requestMediaPermissions,
                         onOpenSettings = ::openAppSettings,
                         modifier = Modifier
@@ -635,6 +665,7 @@ fun ImporterScreen(
                             }
 
                             mediaItems.isEmpty() -> {
+                                val permissionCopy = mediaPermissionCopy()
                                 Column(
                                     modifier = Modifier
                                         .align(Alignment.Center)
@@ -668,14 +699,54 @@ fun ImporterScreen(
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
                                         text = if (accessLevel == MediaAccessLevel.PARTIAL) {
-                                            "Grant full photo and video access to browse every device album."
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                                                "No items are currently shared with Album Vault. Select more items, allow full ${permissionCopy.settingsLabel} access in Settings, or refresh."
+                                            } else {
+                                                "Grant full ${permissionCopy.settingsLabel} access to browse every device album, or refresh to scan again."
+                                            }
                                         } else {
-                                            "Photos and videos saved on your device will appear here."
+                                            "Photos and videos saved on your device will appear here. If you just added media or changed permissions, tap Refresh."
                                         },
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = VaultColors.TextSecondary,
                                         textAlign = TextAlign.Center,
                                     )
+                                    Spacer(modifier = Modifier.height(18.dp))
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        GlassSecondaryButton(
+                                            text = "Refresh",
+                                            onClick = {
+                                                val updated = queryMediaAccessLevel(context)
+                                                accessLevel = updated
+                                                if (updated != MediaAccessLevel.NONE) {
+                                                    permissionPermanentlyDenied = false
+                                                    scanNonce++
+                                                }
+                                            },
+                                            modifier = Modifier.height(40.dp),
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Refresh,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            },
+                                        )
+                                        if (accessLevel == MediaAccessLevel.PARTIAL) {
+                                            VercelPrimaryButton(
+                                                text = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                                                    "Select more"
+                                                } else {
+                                                    "Grant access"
+                                                },
+                                                onClick = ::requestMediaPermissions,
+                                                modifier = Modifier.height(40.dp),
+                                            )
+                                        }
+                                    }
                                 }
                             }
 
@@ -1318,12 +1389,18 @@ private fun PartialAccessBanner(
 
 @Composable
 private fun PermissionRequiredContent(
+    permissionRequestedOnce: Boolean,
+    permissionPermanentlyDenied: Boolean,
     onRequestPermission: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val copy = mediaPermissionCopy()
+
     Box(
-        modifier = modifier.padding(VaultSpacing.Lg),
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(VaultSpacing.Lg),
         contentAlignment = Alignment.Center,
     ) {
         GlassCard(
@@ -1344,50 +1421,182 @@ private fun PermissionRequiredContent(
                         .size(64.dp)
                         .liquidGlass(
                             shape = CircleShape,
-                            fillColor = VaultColors.GlassFillActive,
+                            fillColor = if (permissionPermanentlyDenied) {
+                                VaultColors.WarningContainer
+                            } else {
+                                VaultColors.GlassFillActive
+                            },
+                            borderBrush = if (permissionPermanentlyDenied) {
+                                glassBorderBrush(
+                                    bright = VaultColors.Warning.copy(alpha = 0.50f),
+                                    mid = VaultColors.Warning.copy(alpha = 0.25f),
+                                    dim = VaultColors.Warning.copy(alpha = 0.12f),
+                                )
+                            } else {
+                                glassBorderBrush()
+                            },
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.PhotoLibrary,
+                        imageVector = if (permissionPermanentlyDenied) {
+                            Icons.Rounded.WarningAmber
+                        } else {
+                            Icons.Rounded.PhotoLibrary
+                        },
                         contentDescription = null,
-                        tint = VaultColors.Primary,
+                        tint = if (permissionPermanentlyDenied) {
+                            VaultColors.Warning
+                        } else {
+                            VaultColors.Primary
+                        },
                         modifier = Modifier.size(30.dp),
                     )
                 }
                 Spacer(modifier = Modifier.height(16.dp))
                 GlassStatusPill(
-                    label = "100% OFFLINE",
-                    dotColor = VaultColors.Verified,
+                    label = if (permissionPermanentlyDenied) "BLOCKED BY ANDROID" else "100% OFFLINE",
+                    dotColor = if (permissionPermanentlyDenied) VaultColors.Warning else VaultColors.Verified,
                 )
                 Spacer(modifier = Modifier.height(14.dp))
                 Text(
-                    text = "Allow access to your media",
+                    text = if (permissionPermanentlyDenied) {
+                        "Enable access in Settings"
+                    } else {
+                        "Allow access to your media"
+                    },
                     style = MaterialTheme.typography.headlineSmall,
                     color = VaultColors.TextPrimary,
                     textAlign = TextAlign.Center,
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Album Vault only requests scoped media access so you can choose device albums or items to encrypt locally.",
+                    text = if (permissionPermanentlyDenied) {
+                        "Android stopped showing the permission dialog for ${copy.settingsLabel}. Follow these 3 steps to grant access:"
+                    } else {
+                        copy.subtitle
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = VaultColors.TextSecondary,
                     textAlign = TextAlign.Center,
                 )
-                Spacer(modifier = Modifier.height(24.dp))
-                VercelPrimaryButton(
-                    text = "Grant media access",
-                    onClick = onRequestPermission,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                GlassSecondaryButton(
-                    text = "Open app settings",
-                    onClick = onOpenSettings,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                if (permissionPermanentlyDenied) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .liquidGlass(
+                                shape = RoundedCornerShape(18.dp),
+                                fillColor = VaultColors.WarningContainer,
+                                sheenTopColor = Color.White.copy(alpha = 0.06f),
+                                borderWidth = 0.8.dp,
+                                borderBrush = glassBorderBrush(
+                                    bright = VaultColors.Warning.copy(alpha = 0.45f),
+                                    mid = VaultColors.Warning.copy(alpha = 0.22f),
+                                    dim = VaultColors.Warning.copy(alpha = 0.10f),
+                                ),
+                            )
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        PermissionStepRow(
+                            step = "1",
+                            text = "Tap Open app settings below",
+                        )
+                        PermissionStepRow(
+                            step = "2",
+                            text = copy.step2,
+                        )
+                        PermissionStepRow(
+                            step = "3",
+                            text = copy.step3,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(22.dp))
+                    VercelPrimaryButton(
+                        text = "Open app settings",
+                        onClick = onOpenSettings,
+                        modifier = Modifier.fillMaxWidth(),
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    GlassSecondaryButton(
+                        text = "Try dialog again",
+                        onClick = onRequestPermission,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    if (permissionRequestedOnce) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "Access wasn't granted yet. Try again below, or open Settings to allow ${copy.settingsLabel} manually.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = VaultColors.Warning.copy(alpha = 0.92f),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(24.dp))
+                    VercelPrimaryButton(
+                        text = "Grant media access",
+                        onClick = onRequestPermission,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    GlassSecondaryButton(
+                        text = "Open app settings",
+                        onClick = onOpenSettings,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun PermissionStepRow(
+    step: String,
+    text: String,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .liquidGlass(
+                    shape = CircleShape,
+                    fillColor = VaultColors.Warning.copy(alpha = 0.18f),
+                    sheenTopColor = Color.White.copy(alpha = 0.08f),
+                    borderWidth = 0.8.dp,
+                    borderBrush = glassBorderBrush(
+                        bright = VaultColors.Warning.copy(alpha = 0.55f),
+                        mid = VaultColors.Warning.copy(alpha = 0.30f),
+                        dim = VaultColors.Warning.copy(alpha = 0.15f),
+                    ),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = step,
+                style = VaultTextStyles.TabularMeta.copy(fontWeight = FontWeight.SemiBold),
+                color = VaultColors.Warning,
+            )
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = VaultColors.TextPrimary.copy(alpha = 0.92f),
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 
@@ -1922,6 +2131,51 @@ private fun ImportProgressDialog(
             )
         }
     }
+}
+
+private data class MediaPermissionCopy(
+    val settingsLabel: String,
+    val subtitle: String,
+    val step2: String,
+    val step3: String,
+    val deniedFeedback: String,
+)
+
+private fun mediaPermissionCopy(): MediaPermissionCopy = when {
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> MediaPermissionCopy(
+        settingsLabel = "Photos and videos",
+        subtitle = "Album Vault only requests Photos and videos access so you can choose device albums or items to encrypt locally.",
+        step2 = "Tap Permissions → Photos and videos",
+        step3 = "Choose Allow all",
+        deniedFeedback = "Permission not granted — open Settings → Permissions → Photos and videos → Allow all.",
+    )
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> MediaPermissionCopy(
+        settingsLabel = "Photos and videos",
+        subtitle = "Album Vault only requests Photos and videos access so you can choose device albums or items to encrypt locally.",
+        step2 = "Tap Permissions → Photos and videos",
+        step3 = "Choose Allow",
+        deniedFeedback = "Permission not granted — open Settings → Permissions → Photos and videos → Allow.",
+    )
+    Build.VERSION.SDK_INT <= Build.VERSION_CODES.P -> MediaPermissionCopy(
+        settingsLabel = "Storage read & write",
+        subtitle = "Album Vault requests Storage read & write access so you can choose device albums or items to encrypt locally.",
+        step2 = "Tap Permissions → Storage",
+        step3 = "Allow Storage read & write",
+        deniedFeedback = "Permission not granted — open Settings → Permissions → Storage → Allow.",
+    )
+    else -> MediaPermissionCopy(
+        settingsLabel = "Files and media / Storage",
+        subtitle = "Album Vault only requests Files and media / Storage access so you can choose device albums or items to encrypt locally.",
+        step2 = "Tap Permissions → Files and media / Storage",
+        step3 = "Choose Allow",
+        deniedFeedback = "Permission not granted — open Settings → Permissions → Files and media / Storage → Allow.",
+    )
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 private fun requiredMediaPermissions(): Array<String> = when {

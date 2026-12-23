@@ -282,7 +282,7 @@ class VaultRepositoryTest {
         val invalidPins = listOf(
             "",
             "123",
-            "1234567890123",
+            "12345678901234567",
             "12a4",
             "12 4",
             "١٢٣٤", // Arabic-Indic digits (must accept ASCII '0'..'9' only)
@@ -311,6 +311,10 @@ class VaultRepositoryTest {
         // Existing PIN remains usable
         validRepo.session.lock()
         assertEquals(UnlockResult.Success, validRepo.unlockWithPin("1234".toCharArray()))
+        // Max 16-digit PIN must be accepted for changePin and unlock.
+        assertTrue(validRepo.changePin("1234".toCharArray(), "1234567890123456".toCharArray()))
+        validRepo.session.lock()
+        assertEquals(UnlockResult.Success, validRepo.unlockWithPin("1234567890123456".toCharArray()))
     }
 
     @Test

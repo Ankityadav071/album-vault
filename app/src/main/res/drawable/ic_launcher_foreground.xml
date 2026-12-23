@@ -1,11 +1,60 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Shielded vault lock silhouette -->
+
+    <!-- Subtle crystalline halo -->
+    <path android:pathData="M54,18 A36,36 0 1,0 54,90 A36,36 0 1,0 54,18 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="54"
+                android:centerY="42"
+                android:gradientRadius="40"
+                android:type="radial">
+                <item android:color="#33FFFFFF" android:offset="0" />
+                <item android:color="#0C60A5FA" android:offset="0.55" />
+                <item android:color="#00000000" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Frosted Liquid Glass rounded container -->
     <path
-        android:fillColor="#E2E8F0"
-        android:pathData="M54,24 C43,24 36,31 36,41 L36,47 L33,47 C29.7,47 27,49.7 27,53 L27,76 C27,79.3 29.7,82 33,82 L75,82 C78.3,82 81,79.3 81,76 L81,53 C81,49.7 78.3,47 75,47 L72,47 L72,41 C72,31 65,24 54,24 Z M54,31 C61.2,31 65,35.2 65,41 L65,47 L43,47 L43,41 C43,35.2 46.8,31 54,31 Z M54,58 C57.3,58 60,60.7 60,64 C60,66.2 58.8,68.1 57,69.2 L57,74 L51,74 L51,69.2 C49.2,68.1 48,66.2 48,64 C48,60.7 50.7,58 54,58 Z" />
+        android:pathData="M36,28 L72,28 C78.6,28 84,33.4 84,40 L84,68 C84,74.6 78.6,80 72,80 L36,80 C29.4,80 24,74.6 24,68 L24,40 C24,33.4 29.4,28 36,28 Z"
+        android:fillColor="#1AFFFFFF"
+        android:strokeWidth="1.2">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="24"
+                android:startY="28"
+                android:endX="84"
+                android:endY="80"
+                android:type="linear">
+                <item android:color="#88FFFFFF" android:offset="0" />
+                <item android:color="#26FFFFFF" android:offset="0.5" />
+                <item android:color="#0DFFFFFF" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Crisp monochrome lock shackle -->
+    <path
+        android:pathData="M45,51 L45,45.5 C45,40.3 49,36.5 54,36.5 C59,36.5 63,40.3 63,45.5 L63,51"
+        android:fillColor="#00000000"
+        android:strokeColor="#F4F4F5"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.6" />
+
+    <!-- Crisp monochrome lock body -->
+    <path
+        android:pathData="M42.5,51 L65.5,51 C68,51 70,53 70,55.5 L70,67.5 C70,70 68,72 65.5,72 L42.5,72 C40,72 38,70 38,67.5 L38,55.5 C38,53 40,51 42.5,51 Z"
+        android:fillColor="#FAFAFA" />
+
+    <!-- Keyhole silhouette -->
+    <path
+        android:pathData="M54,57.5 A2.8,2.8 0 1,0 54,63.1 A2.8,2.8 0 1,0 54,57.5 Z M52.7,62 L55.3,62 L55.7,66.8 L52.3,66.8 Z"
+        android:fillColor="#09090B" />
 </vector>

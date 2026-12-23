@@ -1,12 +1,18 @@
 package com.personal.albumvault.ui.screens
 
 import android.graphics.Bitmap
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,10 +29,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items as rowItems
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,6 +46,9 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -44,6 +56,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -60,13 +73,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.personal.albumvault.core.model.MediaType
 import com.personal.albumvault.core.model.PendingDeleteEntry
@@ -75,6 +93,7 @@ import com.personal.albumvault.core.model.VaultMediaItem
 import com.personal.albumvault.ui.VaultViewModel
 import com.personal.albumvault.ui.components.AlbumNameDialog
 import com.personal.albumvault.ui.components.AmbientGlassBackdrop
+import com.personal.albumvault.ui.components.DeleteAlbumDialog
 import com.personal.albumvault.ui.components.GlassBottomDock
 import com.personal.albumvault.ui.components.GlassCard
 import com.personal.albumvault.ui.components.GlassFilterPill
@@ -84,6 +103,7 @@ import com.personal.albumvault.ui.components.GlassStatusPill
 import com.personal.albumvault.ui.components.VercelPrimaryButton
 import com.personal.albumvault.ui.components.formatDurationBadge
 import com.personal.albumvault.ui.components.formatVaultBytes
+import com.personal.albumvault.ui.components.glassBorderBrush
 import com.personal.albumvault.ui.components.liquidGlass
 import com.personal.albumvault.ui.navigation.VaultSpecialAlbums
 import com.personal.albumvault.ui.theme.VaultColors
@@ -126,6 +146,9 @@ fun AlbumsHomeScreen(
     val sortedAllItems = remember(allItems) {
         allItems.sortedByDescending { it.createdAtMs }
     }
+    val recentItems = remember(allItems) {
+        allItems.sortedByDescending { it.importedAtMs }.take(8)
+    }
 
     val photoCount = remember(allItems) { allItems.count { it.type == MediaType.PHOTO } }
     val videoCount = remember(allItems) { allItems.count { it.type == MediaType.VIDEO } }
@@ -134,6 +157,9 @@ fun AlbumsHomeScreen(
     var activeTab by remember { mutableStateOf(HomeFilterTab.ALBUMS) }
     var searchQuery by remember { mutableStateOf("") }
     var showNewAlbumDialog by remember { mutableStateOf(false) }
+    var quickActionAlbum by remember { mutableStateOf<VaultAlbum?>(null) }
+    var renameTargetAlbum by remember { mutableStateOf<VaultAlbum?>(null) }
+    var deleteTargetAlbum by remember { mutableStateOf<VaultAlbum?>(null) }
 
     val trimmedQuery = searchQuery.trim()
     val isSearching = trimmedQuery.isNotEmpty()
@@ -238,6 +264,7 @@ fun AlbumsHomeScreen(
                                 coverMediaId = coverId,
                                 viewModel = viewModel,
                                 onClick = { onOpenAlbum(album.id) },
+                                onLongClick = { quickActionAlbum = album },
                             )
                         }
                     }
@@ -303,6 +330,19 @@ fun AlbumsHomeScreen(
 
                 when (activeTab) {
                     HomeFilterTab.ALBUMS -> {
+                        if (recentItems.isNotEmpty()) {
+                            item(span = { GridItemSpan(6) }) {
+                                RecentlyHiddenStrip(
+                                    items = recentItems,
+                                    viewModel = viewModel,
+                                    onItemClick = { item ->
+                                        onOpenViewer(VaultSpecialAlbums.ALL, item.id)
+                                    },
+                                    onSeeAll = { activeTab = HomeFilterTab.ALL },
+                                )
+                            }
+                        }
+
                         if (albums.isEmpty()) {
                             item(span = { GridItemSpan(6) }) {
                                 EmptyVaultPlaceholder(
@@ -311,6 +351,14 @@ fun AlbumsHomeScreen(
                                 )
                             }
                         } else {
+                            if (recentItems.isNotEmpty()) {
+                                item(span = { GridItemSpan(6) }) {
+                                    HomeSectionHeader(
+                                        label = "ALBUMS",
+                                        count = albums.size,
+                                    )
+                                }
+                            }
                             items(
                                 items = albums,
                                 key = { "album-${it.id}" },
@@ -328,6 +376,7 @@ fun AlbumsHomeScreen(
                                     coverMediaId = coverId,
                                     viewModel = viewModel,
                                     onClick = { onOpenAlbum(album.id) },
+                                    onLongClick = { quickActionAlbum = album },
                                 )
                             }
                         }
@@ -512,6 +561,61 @@ fun AlbumsHomeScreen(
                 viewModel.createAlbum(name)
             },
             onDismiss = { showNewAlbumDialog = false },
+        )
+    }
+
+    quickActionAlbum?.let { target ->
+        val targetItems = itemsByAlbum[target.id].orEmpty()
+        val targetBytes = targetItems.sumOf { it.plaintextSizeBytes }
+        AlbumQuickActionsDialog(
+            album = target,
+            itemCount = targetItems.size,
+            sizeBytes = targetBytes,
+            onOpen = {
+                quickActionAlbum = null
+                onOpenAlbum(target.id)
+            },
+            onRename = {
+                quickActionAlbum = null
+                renameTargetAlbum = target
+            },
+            onDelete = {
+                quickActionAlbum = null
+                deleteTargetAlbum = target
+            },
+            onDismiss = { quickActionAlbum = null },
+        )
+    }
+
+    renameTargetAlbum?.let { target ->
+        AlbumNameDialog(
+            title = "Rename album",
+            confirmLabel = "Save",
+            initialName = target.name,
+            onConfirm = { newName ->
+                renameTargetAlbum = null
+                viewModel.renameAlbum(target.id, newName)
+            },
+            onDismiss = { renameTargetAlbum = null },
+        )
+    }
+
+    deleteTargetAlbum?.let { target ->
+        val targetItems = itemsByAlbum[target.id].orEmpty()
+        val otherAlbums = albums.filter { it.id != target.id }
+        DeleteAlbumDialog(
+            albumName = target.name,
+            itemCount = targetItems.size,
+            otherAlbums = otherAlbums,
+            onMoveAndDelete = { destinationId ->
+                deleteTargetAlbum = null
+                viewModel.deleteAlbum(target.id, moveItemsToAlbumId = destinationId)
+            },
+            onDeleteAll = {
+                deleteTargetAlbum = null
+                viewModel.deleteAlbum(target.id, moveItemsToAlbumId = null)
+            },
+            onDismiss = { deleteTargetAlbum = null },
         )
     }
 }
@@ -902,6 +1006,303 @@ private fun HomeSectionHeader(
 }
 
 @Composable
+private fun RecentlyHiddenStrip(
+    items: List<VaultMediaItem>,
+    viewModel: VaultViewModel,
+    onItemClick: (VaultMediaItem) -> Unit,
+    onSeeAll: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        HomeSectionHeader(
+            label = "RECENT",
+            count = items.size,
+            actionLabel = "See all",
+            onAction = onSeeAll,
+        )
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            rowItems(
+                items = items,
+                key = { "recent-${it.id}" },
+            ) { item ->
+                RecentMediaTile(
+                    item = item,
+                    viewModel = viewModel,
+                    onClick = { onItemClick(item) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecentMediaTile(
+    item: VaultMediaItem,
+    viewModel: VaultViewModel,
+    onClick: () -> Unit,
+) {
+    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = item.id) {
+        value = viewModel.loadThumbnail(item.id)
+    }
+
+    Box(
+        modifier = Modifier
+            .size(72.dp)
+            .liquidGlass(
+                shape = RoundedCornerShape(14.dp),
+                fillColor = VaultColors.SurfaceContainer,
+                borderWidth = 0.75.dp,
+            )
+            .clickable(onClick = onClick),
+    ) {
+        val bmp = bitmap
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = item.originalDisplayName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Icon(
+                imageVector = if (item.type == MediaType.VIDEO) Icons.Rounded.PlayArrow else Icons.Rounded.PhotoLibrary,
+                contentDescription = null,
+                tint = VaultColors.TextTertiary,
+                modifier = Modifier
+                    .size(20.dp)
+                    .align(Alignment.Center),
+            )
+        }
+
+        if (item.isFavorite) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(4.dp)
+                    .size(16.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.62f))
+                    .border(0.5.dp, Color.White.copy(alpha = 0.14f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Star,
+                    contentDescription = "Favorite",
+                    tint = VaultColors.Favorite,
+                    modifier = Modifier.size(10.dp),
+                )
+            }
+        }
+
+        if (item.type == MediaType.VIDEO) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .border(0.5.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(999.dp))
+                    .padding(
+                        horizontal = if (item.durationMs > 0L) 5.dp else 3.dp,
+                        vertical = 2.dp,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(8.dp),
+                )
+                if (item.durationMs > 0L) {
+                    Spacer(modifier = Modifier.width(1.5.dp))
+                    Text(
+                        text = formatDurationBadge(item.durationMs),
+                        style = VaultTextStyles.GlassBadge.copy(
+                            fontSize = 8.5.sp,
+                            lineHeight = 10.sp,
+                            letterSpacing = 0.1.sp,
+                        ),
+                        color = Color.White,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlbumQuickActionsDialog(
+    album: VaultAlbum,
+    itemCount: Int,
+    sizeBytes: Long,
+    onOpen: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val countLabel = if (itemCount == 1) "1 item" else "$itemCount items"
+    val metaLine = if (sizeBytes > 0L) "$countLabel · ${formatVaultBytes(sizeBytes)}" else countLabel
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .widthIn(max = 380.dp)
+                .liquidGlass(
+                    shape = RoundedCornerShape(26.dp),
+                    fillColor = VaultColors.GlassFillDark,
+                    sheenTopColor = Color.White.copy(alpha = 0.14f),
+                    borderWidth = 1.dp,
+                    borderBrush = glassBorderBrush(
+                        bright = Color.White.copy(alpha = 0.28f),
+                        mid = Color.White.copy(alpha = 0.12f),
+                        dim = Color.White.copy(alpha = 0.06f),
+                    ),
+                )
+                .padding(vertical = 18.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = album.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = VaultColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = metaLine,
+                        style = VaultTextStyles.MonoAudit,
+                        color = VaultColors.TextTertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                GlassIconButton(
+                    onClick = onDismiss,
+                    size = 34.dp,
+                    fillColor = VaultColors.GlassFill,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close",
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(
+                color = VaultColors.GlassBorderDim,
+                thickness = 0.8.dp,
+                modifier = Modifier.padding(horizontal = 20.dp),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            QuickActionRow(
+                icon = Icons.Rounded.FolderOpen,
+                label = "Open",
+                subtitle = "View photos and videos inside",
+                tint = VaultColors.TextPrimary,
+                onClick = onOpen,
+            )
+            QuickActionRow(
+                icon = Icons.Rounded.Edit,
+                label = "Rename",
+                subtitle = "Update album display name",
+                tint = VaultColors.TextPrimary,
+                onClick = onRename,
+            )
+            QuickActionRow(
+                icon = Icons.Rounded.DeleteOutline,
+                label = "Delete",
+                subtitle = if (itemCount == 0) "Remove empty album" else "Move or delete $countLabel",
+                tint = VaultColors.Error,
+                onClick = onDelete,
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickActionRow(
+    icon: ImageVector,
+    label: String,
+    subtitle: String,
+    tint: Color,
+    onClick: () -> Unit,
+) {
+    val isDestructive = tint == VaultColors.Error
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .liquidGlass(
+                    shape = RoundedCornerShape(11.dp),
+                    fillColor = if (isDestructive) VaultColors.ErrorContainer else VaultColors.GlassFillElevated,
+                    borderWidth = 0.7.dp,
+                    borderBrush = if (isDestructive) {
+                        glassBorderBrush(
+                            bright = VaultColors.Error.copy(alpha = 0.4f),
+                            mid = VaultColors.Error.copy(alpha = 0.2f),
+                            dim = VaultColors.Error.copy(alpha = 0.08f),
+                        )
+                    } else {
+                        glassBorderBrush()
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = tint,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = VaultColors.TextSecondary,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun AlbumGlassCard(
     album: VaultAlbum,
     itemCount: Int,
@@ -909,17 +1310,42 @@ private fun AlbumGlassCard(
     coverMediaId: String?,
     viewModel: VaultViewModel,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     val bitmap by produceState<Bitmap?>(initialValue = null, key1 = coverMediaId) {
         value = if (coverMediaId != null) viewModel.loadThumbnail(coverMediaId) else null
     }
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.968f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow),
+        label = "albumCardScale",
+    )
 
-    GlassCard(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(0.95f),
-        shape = RoundedCornerShape(22.dp),
-        onClick = onClick,
+            .aspectRatio(0.95f)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .liquidGlass(
+                shape = RoundedCornerShape(22.dp),
+                fillColor = if (pressed) VaultColors.GlassFillPressed else VaultColors.GlassFill,
+            )
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+                onLongClickLabel = "Album options",
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongClick()
+                },
+            ),
     ) {
         val bmp = bitmap
         if (bmp != null) {

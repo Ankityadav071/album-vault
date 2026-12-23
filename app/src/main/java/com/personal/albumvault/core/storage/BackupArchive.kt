@@ -78,7 +78,7 @@ object BackupArchive {
     private const val MAX_ENTRY_NAME_BYTES = 512
     private const val MAX_KDF_ITERATIONS = 5_000_000
     private const val MIN_PIN_LENGTH = 4
-    private const val MAX_PIN_LENGTH = 12
+    private const val MAX_PIN_LENGTH = 16
 
     private val MAGIC_BYTES: ByteArray
         get() = MAGIC.toByteArray(Charsets.UTF_8)

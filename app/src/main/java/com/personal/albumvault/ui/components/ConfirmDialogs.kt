@@ -585,7 +585,7 @@ fun ChangePinDialog(
         OutlinedTextField(
             value = newPin,
             onValueChange = { if (it.length <= MAX_PIN_LENGTH && it.all(Char::isDigit)) { newPin = it; localError = null } },
-            label = { Text("New PIN (4–12 digits, 6+ recommended)") },
+            label = { Text("New PIN (4–16 digits, 6+ recommended)") },
             singleLine = true,
             enabled = !lockedOut,
             shape = RoundedCornerShape(14.dp),
@@ -686,6 +686,45 @@ fun BackupExportPassphraseDialog(
             },
             modifier = Modifier.fillMaxWidth(),
         )
+        if (passphrase.isNotEmpty()) {
+            val score = remember(passphrase) {
+                var s = 0
+                if (passphrase.length >= minLen) s++
+                if (passphrase.length >= 16) s++
+                if (passphrase.any(Char::isUpperCase) && passphrase.any(Char::isLowerCase)) s++
+                if (passphrase.any { it.isDigit() || !it.isLetterOrDigit() }) s++
+                s.coerceIn(1, 4)
+            }
+            val (label, tint) = when {
+                passphrase.length < minLen -> "Too short (${passphrase.length}/$minLen)" to VaultColors.Error
+                score <= 1 -> "Weak · ${passphrase.length} chars" to VaultColors.Warning
+                score == 2 -> "Fair · ${passphrase.length} chars" to VaultColors.Warning
+                score == 3 -> "Strong · ${passphrase.length} chars" to VaultColors.InfoTint
+                else -> "Very strong · ${passphrase.length} chars" to VaultColors.Verified
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    repeat(4) { idx ->
+                        val active = passphrase.length >= minLen && idx < score
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(3.dp)
+                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
+                                .background(if (active) tint else Color.White.copy(alpha = 0.12f)),
+                        )
+                    }
+                }
+                Text(
+                    text = label,
+                    style = com.personal.albumvault.ui.theme.VaultTextStyles.MonoAudit,
+                    color = tint,
+                )
+            }
+        }
         OutlinedTextField(
             value = confirmPassphrase,
             onValueChange = { confirmPassphrase = it; error = null },
@@ -820,7 +859,7 @@ fun BackupRestoreDialog(
         OutlinedTextField(
             value = newPin,
             onValueChange = { if (it.length <= MAX_PIN_LENGTH && it.all(Char::isDigit)) { newPin = it; error = null } },
-            label = { Text("New device PIN (4–12 digits)") },
+            label = { Text("New device PIN (4–16 digits)") },
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
             colors = vaultTextFieldColors(),

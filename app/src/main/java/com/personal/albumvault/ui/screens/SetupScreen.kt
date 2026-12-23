@@ -202,7 +202,7 @@ fun SetupScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Create a numeric PIN (4–12 digits). 6+ digits recommended.",
+                        text = "Create a numeric PIN (4–16 digits). 6+ digits recommended.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = VaultColors.TextSecondary,
                         textAlign = TextAlign.Center,

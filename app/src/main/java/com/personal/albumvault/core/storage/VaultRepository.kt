@@ -638,7 +638,7 @@ class VaultRepository(
     private companion object {
         const val HEADER_VERSION = 1
         const val MIN_PIN_LENGTH = 4
-        const val MAX_PIN_LENGTH = 12
+        const val MAX_PIN_LENGTH = 16
         const val LOCKOUT_THRESHOLD = 5
     }
 }

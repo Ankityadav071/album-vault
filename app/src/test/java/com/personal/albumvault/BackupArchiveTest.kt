@@ -541,7 +541,7 @@ class BackupArchiveTest {
         )
         val archiveBytes = exportOut.toByteArray()
 
-        for (badPin in listOf("123", "1234567890123", "12ab56")) {
+        for (badPin in listOf("123", "12345678901234567", "12ab56")) {
             try {
                 BackupArchive.restoreBackupOverwrite(
                     vaultRootDir = target.rootDir,

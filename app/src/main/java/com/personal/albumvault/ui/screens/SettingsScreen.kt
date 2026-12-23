@@ -30,9 +30,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Upload
@@ -55,7 +59,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,6 +82,7 @@ import com.personal.albumvault.ui.components.GlassSecondaryButton
 import com.personal.albumvault.ui.components.GlassSegmentedControl
 import com.personal.albumvault.ui.components.GlassStatusPill
 import com.personal.albumvault.ui.components.formatVaultBytes
+import com.personal.albumvault.ui.components.glassBorderBrush
 import com.personal.albumvault.ui.components.liquidGlass
 import com.personal.albumvault.ui.theme.VaultColors
 import com.personal.albumvault.ui.theme.VaultSpacing
@@ -99,15 +106,20 @@ fun SettingsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     val biometricEnabled = uiState.header?.biometricWrap != null
     val currentTimeout = uiState.header?.autoLockTimeout ?: AutoLockTimeout.IMMEDIATE
 
-    val photoBytes = remember(uiState.index.items) {
-        uiState.index.items.filter { it.type == MediaType.PHOTO }.sumOf { it.plaintextSizeBytes }
+    val photoItems = remember(uiState.index.items) {
+        uiState.index.items.filter { it.type == MediaType.PHOTO }
     }
-    val videoBytes = remember(uiState.index.items) {
-        uiState.index.items.filter { it.type == MediaType.VIDEO }.sumOf { it.plaintextSizeBytes }
+    val videoItems = remember(uiState.index.items) {
+        uiState.index.items.filter { it.type == MediaType.VIDEO }
     }
+    val photoCount = photoItems.size
+    val videoCount = videoItems.size
+    val photoBytes = remember(photoItems) { photoItems.sumOf { it.plaintextSizeBytes } }
+    val videoBytes = remember(videoItems) { videoItems.sumOf { it.plaintextSizeBytes } }
     val freeBytes = uiState.freeSpaceBytes
 
     LaunchedEffect(Unit) {
@@ -171,6 +183,8 @@ fun SettingsScreen(
                 SectionHeader("STORAGE & HEALTH")
                 SettingsGlassCard {
                     StorageBreakdownSection(
+                        photoCount = photoCount,
+                        videoCount = videoCount,
                         photoBytes = photoBytes,
                         videoBytes = videoBytes,
                         freeBytes = freeBytes,
@@ -190,7 +204,7 @@ fun SettingsScreen(
                     SettingsActionRow(
                         icon = Icons.Rounded.Key,
                         title = "Change PIN",
-                        subtitle = "Re-wraps vault key with a new daily PIN",
+                        subtitle = "Re-wraps vault key with a 4–16 digit PIN",
                         onClick = {
                             viewModel.clearChangePinError()
                             showChangePinDialog = true
@@ -431,6 +445,89 @@ fun SettingsScreen(
                     }
                 }
 
+                // 5. Diagnostics & App
+                SectionHeader("DIAGNOSTICS & APP")
+                SettingsGlassCard {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = VaultSpacing.Md, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SettingsIconBadge(
+                            icon = Icons.Rounded.Info,
+                            tint = VaultColors.TextPrimary,
+                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "App version & encryption",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = VaultColors.TextPrimary,
+                            )
+                            Text(
+                                text = "AES-256-GCM · VLTG + 64KB VLTV",
+                                style = VaultTextStyles.MonoAudit,
+                                color = VaultColors.TextSecondary,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "v${BuildConfig.VERSION_NAME}",
+                            style = VaultTextStyles.GlassBadge,
+                            color = VaultColors.TextPrimary,
+                            modifier = Modifier
+                                .liquidGlass(
+                                    shape = RoundedCornerShape(999.dp),
+                                    fillColor = VaultColors.GlassFillElevated,
+                                    borderWidth = 0.7.dp,
+                                )
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                        )
+                    }
+
+                    GlassHairlineDivider()
+
+                    SettingsActionRow(
+                        icon = Icons.Rounded.ContentCopy,
+                        title = "Copy security audit report",
+                        subtitle = "Plain-text APK permissions, flags & cipher spec",
+                        onClick = {
+                            val report = buildSecurityAuditReportText(
+                                context = context,
+                                isFlagSecureActive = isFlagSecureActive,
+                                checks = auditChecks,
+                                photoCount = photoCount,
+                                videoCount = videoCount,
+                            )
+                            clipboardManager.setText(AnnotatedString(report))
+                            viewModel.showMessage("Audit report copied.")
+                        },
+                    )
+
+                    GlassHairlineDivider()
+
+                    SettingsActionRow(
+                        icon = Icons.Rounded.Memory,
+                        title = "Clear thumbnail cache",
+                        subtitle = "Wipes decrypted preview bitmaps from RAM",
+                        onClick = {
+                            viewModel.thumbnailCache.clear()
+                            viewModel.showMessage("RAM thumbnail cache cleared.")
+                        },
+                    )
+
+                    GlassHairlineDivider()
+
+                    SettingsActionRow(
+                        icon = Icons.Rounded.Lock,
+                        title = "Lock vault now",
+                        subtitle = "Immediately seals keys and returns to PIN screen",
+                        isDestructive = true,
+                        onClick = { viewModel.lockVault() },
+                    )
+                }
+
                 Text(
                     text = "Album Vault v${BuildConfig.VERSION_NAME} · Zero network · Local encrypted storage",
                     style = VaultTextStyles.MonoAudit,
@@ -488,6 +585,8 @@ fun SettingsScreen(
 
 @Composable
 private fun StorageBreakdownSection(
+    photoCount: Int,
+    videoCount: Int,
     photoBytes: Long,
     videoBytes: Long,
     freeBytes: Long,
@@ -497,6 +596,8 @@ private fun StorageBreakdownSection(
     val photoFrac = (photoBytes.toDouble() / totalCapacity.toDouble()).toFloat().coerceIn(0f, 1f)
     val videoFrac = (videoBytes.toDouble() / totalCapacity.toDouble()).toFloat().coerceIn(0f, 1f)
     val freeFrac = (1f - photoFrac - videoFrac).coerceAtLeast(0f)
+    val photoLabel = if (photoCount == 1) "1 photo" else "$photoCount photos"
+    val videoLabel = if (videoCount == 1) "1 video" else "$videoCount videos"
 
     Column(
         modifier = Modifier
@@ -520,6 +621,12 @@ private fun StorageBreakdownSection(
                     text = formatVaultBytes(encryptedBytes),
                     style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
                     color = VaultColors.TextPrimary,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "$photoLabel · $videoLabel",
+                    style = VaultTextStyles.MonoAudit,
+                    color = VaultColors.TextSecondary,
                 )
             }
             Text(
@@ -756,14 +863,24 @@ private fun GlassHairlineDivider() {
 private fun SettingsIconBadge(
     icon: ImageVector,
     tint: Color,
+    isDestructive: Boolean = false,
 ) {
     Box(
         modifier = Modifier
             .size(36.dp)
             .liquidGlass(
                 shape = RoundedCornerShape(11.dp),
-                fillColor = VaultColors.GlassFillElevated,
+                fillColor = if (isDestructive) VaultColors.ErrorContainer else VaultColors.GlassFillElevated,
                 borderWidth = 0.7.dp,
+                borderBrush = if (isDestructive) {
+                    glassBorderBrush(
+                        bright = VaultColors.Error.copy(alpha = 0.42f),
+                        mid = VaultColors.Error.copy(alpha = 0.22f),
+                        dim = VaultColors.Error.copy(alpha = 0.08f),
+                    )
+                } else {
+                    glassBorderBrush()
+                },
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -782,8 +899,14 @@ private fun SettingsActionRow(
     title: String,
     subtitle: String,
     enabled: Boolean = true,
+    isDestructive: Boolean = false,
     onClick: () -> Unit,
 ) {
+    val accentTint = when {
+        !enabled -> VaultColors.TextTertiary
+        isDestructive -> VaultColors.Error
+        else -> VaultColors.TextPrimary
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -793,34 +916,40 @@ private fun SettingsActionRow(
     ) {
         SettingsIconBadge(
             icon = icon,
-            tint = if (enabled) VaultColors.TextPrimary else VaultColors.TextTertiary,
+            tint = accentTint,
+            isDestructive = isDestructive && enabled,
         )
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
-                color = if (enabled) VaultColors.TextPrimary else VaultColors.TextTertiary,
+                color = accentTint,
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = VaultColors.TextSecondary,
+                color = if (isDestructive && enabled) {
+                    VaultColors.Error.copy(alpha = 0.72f)
+                } else {
+                    VaultColors.TextSecondary
+                },
             )
         }
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             contentDescription = null,
-            tint = VaultColors.TextTertiary,
+            tint = if (isDestructive && enabled) {
+                VaultColors.Error.copy(alpha = 0.7f)
+            } else {
+                VaultColors.TextTertiary
+            },
             modifier = Modifier.size(18.dp),
         )
     }
 }
 
-private fun buildSecurityAuditChecks(
-    context: Context,
-    isFlagSecureActive: Boolean,
-): List<SecurityAuditCheck> {
+private fun getRequestedPermissions(context: Context): List<String> {
     val pkgInfo = runCatching {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             context.packageManager.getPackageInfo(
@@ -835,8 +964,14 @@ private fun buildSecurityAuditChecks(
             )
         }
     }.getOrNull()
+    return pkgInfo?.requestedPermissions?.sorted().orEmpty()
+}
 
-    val requested = pkgInfo?.requestedPermissions?.toSet().orEmpty()
+private fun buildSecurityAuditChecks(
+    context: Context,
+    isFlagSecureActive: Boolean,
+): List<SecurityAuditCheck> {
+    val requested = getRequestedPermissions(context).toSet()
     val hasInternet = "android.permission.INTERNET" in requested
     val hasNetworkState = "android.permission.ACCESS_NETWORK_STATE" in requested
     val hasAdId = requested.any {
@@ -884,4 +1019,44 @@ private fun buildSecurityAuditChecks(
             passed = true,
         ),
     )
+}
+
+private fun buildSecurityAuditReportText(
+    context: Context,
+    isFlagSecureActive: Boolean,
+    checks: List<SecurityAuditCheck>,
+    photoCount: Int,
+    videoCount: Int,
+): String {
+    val permissions = getRequestedPermissions(context)
+    val allowBackupDisabled = (context.applicationInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP) == 0
+    val passedCount = checks.count { it.passed }
+
+    return buildString {
+        appendLine("Album Vault Security Audit Report")
+        appendLine("=================================")
+        appendLine("App version: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+        appendLine("Package: ${context.packageName}")
+        appendLine("Android API: ${Build.VERSION.SDK_INT}")
+        appendLine("Vault items: $photoCount photos · $videoCount videos")
+        appendLine("Encryption: AES-256-GCM · VLTG + 64KB VLTV")
+        appendLine("allowBackup=false: $allowBackupDisabled")
+        appendLine("FLAG_SECURE active: $isFlagSecureActive")
+        appendLine("Audit checks passed: $passedCount/${checks.size}")
+        appendLine()
+        appendLine("Checks:")
+        checks.forEach { check ->
+            val status = if (check.passed) "PASS" else "WARN"
+            appendLine("- [$status] ${check.badge}: ${check.title}")
+        }
+        appendLine()
+        appendLine("Requested APK permissions (${permissions.size}):")
+        if (permissions.isEmpty()) {
+            appendLine("- none")
+        } else {
+            permissions.forEach { perm ->
+                appendLine("- $perm")
+            }
+        }
+    }.trimEnd()
 }
