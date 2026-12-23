@@ -1,14 +1,17 @@
 package com.personal.albumvault.core.storage
 
+import com.personal.albumvault.core.crypto.ChunkedStreamCipher
 import com.personal.albumvault.core.crypto.KeyDerivation
 import com.personal.albumvault.core.crypto.VaultCipher
 import com.personal.albumvault.core.crypto.WrappedKey
 import com.personal.albumvault.core.model.AutoLockTimeout
 import com.personal.albumvault.core.model.BiometricWrap
+import com.personal.albumvault.core.model.MediaType
 import com.personal.albumvault.core.model.PendingDeleteEntry
 import com.personal.albumvault.core.model.VaultAlbum
 import com.personal.albumvault.core.model.VaultHeader
 import com.personal.albumvault.core.model.VaultIndex
+import com.personal.albumvault.core.model.VaultIntegrityReport
 import com.personal.albumvault.core.model.VaultMediaItem
 import com.personal.albumvault.core.security.LockoutManager
 import com.personal.albumvault.core.security.VaultSession
@@ -446,6 +449,121 @@ class VaultRepository(
                 if (index.pendingDeletes.isNotEmpty()) {
                     indexStore.saveAtomic(index.copy(pendingDeletes = emptyList()), dek)
                 }
+            }
+        }
+    }
+
+    fun setFavorite(mediaIds: Set<String>, favorite: Boolean) {
+        synchronized(lock) {
+            if (mediaIds.isEmpty()) {
+                return
+            }
+            session.withDekCopy { dek ->
+                val index = indexStore.load(dek)
+                var changed = false
+                val updatedItems = index.items.map { item ->
+                    if (item.id in mediaIds && item.isFavorite != favorite) {
+                        changed = true
+                        item.copy(isFavorite = favorite)
+                    } else {
+                        item
+                    }
+                }
+                if (changed) {
+                    indexStore.saveAtomic(index.copy(items = updatedItems), dek)
+                }
+            }
+        }
+    }
+
+    fun verifyIntegrity(onProgress: (Int, Int) -> Unit = { _, _ -> }): VaultIntegrityReport {
+        synchronized(lock) {
+            return session.withDekCopy { dek ->
+                val index = indexStore.load(dek)
+                val missingBlobs = mutableListOf<String>()
+                val corruptBlobs = mutableListOf<String>()
+                val missingThumbs = mutableListOf<String>()
+                var validCount = 0
+                var totalPhotoBytes = 0L
+                var totalVideoBytes = 0L
+
+                val total = index.items.size
+                index.items.forEachIndexed { idx, item ->
+                    onProgress(idx + 1, total)
+                    val blob = fileStore.blobFile(item.id)
+                    if (item.type == MediaType.PHOTO) {
+                        totalPhotoBytes += item.plaintextSizeBytes
+                    } else {
+                        totalVideoBytes += item.plaintextSizeBytes
+                    }
+                    val purpose = if (item.type == MediaType.VIDEO) "video" else "photo"
+                    if (!blob.isFile) {
+                        missingBlobs.add(item.id)
+                    } else {
+                        val ok = if (item.isChunked) {
+                            ChunkedStreamCipher.verifyFile(
+                                file = blob,
+                                dek = dek,
+                                fileId = item.id,
+                                purpose = purpose,
+                                expectedPlaintextLength = item.plaintextSizeBytes,
+                            )
+                        } else {
+                            try {
+                                val bytes = blob.readBytes()
+                                VaultCipher.verifyObjectHeaderAndDecrypt(bytes, dek, item.id, purpose)
+                            } catch (_: Exception) {
+                                false
+                            }
+                        }
+                        if (ok) {
+                            validCount++
+                        } else {
+                            corruptBlobs.add(item.id)
+                        }
+                    }
+
+                    val thumb = fileStore.thumbFile(item.id)
+                    if (!thumb.isFile) {
+                        missingThumbs.add(item.id)
+                    }
+                }
+
+                val indexedIds = index.items.map { it.id }.toSet()
+                val orphanBlobs = fileStore.listBlobIds().filterNot { it in indexedIds }
+                val orphanThumbs = fileStore.listThumbIds().filterNot { it in indexedIds }
+
+                VaultIntegrityReport(
+                    totalItems = total,
+                    validItems = validCount,
+                    missingBlobIds = missingBlobs,
+                    corruptBlobIds = corruptBlobs,
+                    missingThumbIds = missingThumbs,
+                    orphanBlobIds = orphanBlobs,
+                    orphanThumbIds = orphanThumbs,
+                    totalPhotoBytes = totalPhotoBytes,
+                    totalVideoBytes = totalVideoBytes,
+                )
+            }
+        }
+    }
+
+    fun cleanupOrphans(orphanBlobIds: List<String>, orphanThumbIds: List<String>): Int {
+        synchronized(lock) {
+            return session.withDekCopy { dek ->
+                val indexedIds = indexStore.load(dek).items.map { it.id }.toSet()
+                var removed = 0
+                for (id in orphanBlobIds) {
+                    if (id !in indexedIds && fileStore.blobFile(id).delete()) {
+                        removed++
+                    }
+                }
+                for (id in orphanThumbIds) {
+                    if (id !in indexedIds && fileStore.thumbFile(id).delete()) {
+                        removed++
+                    }
+                }
+                removed
             }
         }
     }

@@ -6,6 +6,10 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
@@ -16,6 +20,8 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,6 +36,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -41,30 +48,29 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.rounded.BrokenImage
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -72,6 +78,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -83,9 +90,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -104,9 +113,20 @@ import com.personal.albumvault.media.EncryptedChunkDataSource
 import com.personal.albumvault.ui.ScreenState
 import com.personal.albumvault.ui.VaultViewModel
 import com.personal.albumvault.ui.components.ConfirmDeleteMediaDialog
+import com.personal.albumvault.ui.components.GlassBottomDock
+import com.personal.albumvault.ui.components.GlassIconButton
+import com.personal.albumvault.ui.components.GlassSecondaryButton
+import com.personal.albumvault.ui.components.GlassStatusPill
 import com.personal.albumvault.ui.components.MoveToAlbumDialog
 import com.personal.albumvault.ui.components.UnhideChoiceDialog
+import com.personal.albumvault.ui.components.VercelPrimaryButton
+import com.personal.albumvault.ui.components.formatDurationBadge
+import com.personal.albumvault.ui.components.formatVaultBytes
+import com.personal.albumvault.ui.components.glassBorderBrush
+import com.personal.albumvault.ui.components.liquidGlass
+import com.personal.albumvault.ui.navigation.VaultSpecialAlbums
 import com.personal.albumvault.ui.theme.VaultColors
+import com.personal.albumvault.ui.theme.VaultTextStyles
 import kotlinx.coroutines.delay
 import java.io.IOException
 import java.text.DateFormat
@@ -123,9 +143,13 @@ fun ViewerScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val items = remember(uiState.index.items, albumId) {
-        uiState.index.items
-            .filter { it.albumId == albumId }
-            .sortedByDescending { it.createdAtMs }
+        val filtered = when (albumId) {
+            VaultSpecialAlbums.ALL -> uiState.index.items
+            VaultSpecialAlbums.FAVORITES -> uiState.index.items.filter { it.isFavorite }
+            VaultSpecialAlbums.VIDEOS -> uiState.index.items.filter { it.type == MediaType.VIDEO }
+            else -> uiState.index.items.filter { it.albumId == albumId }
+        }
+        filtered.sortedByDescending { it.createdAtMs }
     }
 
     var hadItems by remember { mutableStateOf(false) }
@@ -141,20 +165,23 @@ fun ViewerScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black),
+                .background(VaultColors.Background),
             contentAlignment = Alignment.Center,
         ) {
             if (!hadItems) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
                     Text(
-                        text = "No media in this album",
+                        text = "No media in this view",
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
+                        color = VaultColors.TextPrimary,
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    TextButton(onClick = onBack) {
-                        Text("Back")
-                    }
+                    GlassSecondaryButton(
+                        text = "Go back",
+                        onClick = onBack,
+                    )
                 }
             }
         }
@@ -190,7 +217,7 @@ fun ViewerScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(VaultColors.Background),
     ) {
         HorizontalPager(
             state = pagerState,
@@ -199,32 +226,35 @@ fun ViewerScreen(
             modifier = Modifier.fillMaxSize(),
         ) { page ->
             val item = items[page]
-            val isPageActive = pagerState.currentPage == page && !pagerState.isScrollInProgress
+            val isPageSettled = pagerState.settledPage == page
+            val isDragging = pagerState.isScrollInProgress
 
             if (item.type == MediaType.VIDEO) {
                 VideoViewerPage(
                     item = item,
-                    isActive = isPageActive && isUnlocked,
+                    isActive = isPageSettled && isUnlocked,
+                    isDragging = isDragging,
                     isMuted = isMuted,
                     chromeVisible = chromeVisible,
                     viewModel = viewModel,
                     onToggleChrome = { chromeVisible = !chromeVisible },
+                    onToggleMute = { isMuted = !isMuted },
                 )
             } else {
                 PhotoViewerPage(
                     item = item,
-                    isActive = pagerState.currentPage == page,
+                    isActive = isPageSettled,
                     viewModel = viewModel,
                     onToggleChrome = { chromeVisible = !chromeVisible },
                 )
             }
         }
 
-        // Top overlay chrome
+        // Top floating Liquid Glass chrome
         AnimatedVisibility(
             visible = chromeVisible,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(160)),
             modifier = Modifier.align(Alignment.TopCenter),
         ) {
             Box(
@@ -232,95 +262,102 @@ fun ViewerScreen(
                     .fillMaxWidth()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent),
+                            colors = listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent),
                         ),
                     )
                     .statusBarsPadding()
-                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+                GlassIconButton(
+                    onClick = onBack,
+                    fillColor = VaultColors.GlassFillDark,
+                    modifier = Modifier.align(Alignment.CenterStart),
                 ) {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
-                            tint = Color.White,
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+
+                // Centered tabular index pill
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .liquidGlass(
+                            shape = RoundedCornerShape(999.dp),
+                            fillColor = VaultColors.GlassFillDark,
+                            sheenTopColor = Color.White.copy(alpha = 0.14f),
+                            borderWidth = 0.9.dp,
+                            borderBrush = glassBorderBrush(
+                                bright = Color.White.copy(alpha = 0.28f),
+                                mid = Color.White.copy(alpha = 0.12f),
+                                dim = Color.White.copy(alpha = 0.05f),
+                            ),
                         )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "${safeIndex + 1} / ${items.size}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
-                        )
-                        Text(
-                            text = currentItem.originalDisplayName,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.78f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (currentItem.type == MediaType.VIDEO) {
-                        IconButton(onClick = { isMuted = !isMuted }) {
-                            Icon(
-                                imageVector = if (isMuted) {
-                                    Icons.AutoMirrored.Rounded.VolumeOff
-                                } else {
-                                    Icons.AutoMirrored.Rounded.VolumeUp
-                                },
-                                contentDescription = if (isMuted) "Unmute" else "Mute",
-                                tint = Color.White,
-                            )
-                        }
-                    }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "${safeIndex + 1} / ${items.size}",
+                        style = VaultTextStyles.TabularMeta.copy(fontWeight = FontWeight.SemiBold),
+                        color = VaultColors.TextPrimary,
+                        maxLines = 1,
+                    )
+                }
+
+                // Favorite star action
+                GlassIconButton(
+                    onClick = { viewModel.setFavorite(setOf(currentItem.id), !currentItem.isFavorite) },
+                    fillColor = VaultColors.GlassFillDark,
+                    contentColor = if (currentItem.isFavorite) VaultColors.Favorite else VaultColors.TextPrimary,
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                ) {
+                    Icon(
+                        imageVector = if (currentItem.isFavorite) {
+                            Icons.Filled.Star
+                        } else {
+                            Icons.Outlined.StarBorder
+                        },
+                        contentDescription = if (currentItem.isFavorite) "Remove favorite" else "Favorite",
+                        modifier = Modifier.size(21.dp),
+                    )
                 }
             }
         }
 
-        // Bottom action bar
+        // Bottom floating Liquid Glass dock
         AnimatedVisibility(
             visible = chromeVisible,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(160)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = Color.Black.copy(alpha = 0.76f),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ViewerActionButton(
-                        icon = Icons.Rounded.Visibility,
-                        label = "Unhide",
-                        onClick = { showUnhideDialog = true },
-                    )
-                    ViewerActionButton(
-                        icon = Icons.AutoMirrored.Rounded.DriveFileMove,
-                        label = "Move",
-                        onClick = { showMoveDialog = true },
-                    )
-                    ViewerActionButton(
-                        icon = Icons.Rounded.Info,
-                        label = "Info",
-                        onClick = { showInfoDialog = true },
-                    )
-                    ViewerActionButton(
-                        icon = Icons.Rounded.DeleteOutline,
-                        label = "Delete",
-                        tint = VaultColors.Error,
-                        onClick = { showDeleteDialog = true },
-                    )
-                }
+            GlassBottomDock {
+                ViewerDockButton(
+                    icon = Icons.Rounded.Visibility,
+                    label = "Unhide",
+                    onClick = { showUnhideDialog = true },
+                )
+                ViewerDockButton(
+                    icon = Icons.AutoMirrored.Rounded.DriveFileMove,
+                    label = "Move",
+                    onClick = { showMoveDialog = true },
+                )
+                ViewerDockButton(
+                    icon = Icons.Rounded.Info,
+                    label = "Info",
+                    onClick = { showInfoDialog = true },
+                )
+                ViewerDockButton(
+                    icon = Icons.Rounded.DeleteOutline,
+                    label = "Delete",
+                    tint = VaultColors.Error,
+                    onClick = { showDeleteDialog = true },
+                )
             }
         }
     }
@@ -346,7 +383,7 @@ fun ViewerScreen(
         MoveToAlbumDialog(
             itemCount = 1,
             albums = uiState.index.albums,
-            currentAlbumId = albumId,
+            currentAlbumId = currentItem.albumId,
             onConfirm = { destinationAlbumId ->
                 showMoveDialog = false
                 viewModel.moveItems(setOf(targetId), destinationAlbumId)
@@ -376,29 +413,48 @@ fun ViewerScreen(
 }
 
 @Composable
-private fun ViewerActionButton(
+private fun ViewerDockButton(
     icon: ImageVector,
     label: String,
-    tint: Color = Color.White,
+    tint: Color = VaultColors.TextPrimary,
     onClick: () -> Unit,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+        label = "dockBtnScale",
+    )
+
     Column(
         modifier = Modifier
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (pressed) VaultColors.GlassFillPressed else Color.Transparent)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = tint,
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(20.dp),
         )
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelSmall,
             color = tint,
+            maxLines = 1,
         )
     }
 }
@@ -433,7 +489,7 @@ private fun PhotoViewerPage(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(VaultColors.Background)
             .clipToBounds(),
         contentAlignment = Alignment.Center,
     ) {
@@ -458,10 +514,24 @@ private fun PhotoViewerPage(
             isLoading = false
         }
 
+        // Clamp panning strictly inside the actual fitted image display rectangle
+        // so zoomed photos cannot be dragged into empty black letterbox bars.
         fun clampOffset(candidate: Offset, targetScale: Float): Offset {
             if (targetScale <= 1.01f) return Offset.Zero
-            val maxX = ((targetScale - 1f) * containerW) / 2f
-            val maxY = ((targetScale - 1f) * containerH) / 2f
+            val bmp = bitmap
+            val (displayW, displayH) = if (bmp != null && !bmp.isRecycled && bmp.width > 0 && bmp.height > 0) {
+                val bmpAspect = bmp.width.toFloat() / bmp.height.toFloat()
+                val containerAspect = containerW / containerH
+                if (bmpAspect > containerAspect) {
+                    containerW to (containerW / bmpAspect)
+                } else {
+                    (containerH * bmpAspect) to containerH
+                }
+            } else {
+                containerW to containerH
+            }
+            val maxX = (((displayW * targetScale) - containerW) / 2f).coerceAtLeast(0f)
+            val maxY = (((displayH * targetScale) - containerH) / 2f).coerceAtLeast(0f)
             return Offset(
                 x = candidate.x.coerceIn(-maxX, maxX),
                 y = candidate.y.coerceIn(-maxY, maxY),
@@ -471,7 +541,7 @@ private fun PhotoViewerPage(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(item.id) {
+                .pointerInput(item.id, containerW, containerH) {
                     detectTapGestures(
                         onTap = { onToggleChrome() },
                         onDoubleTap = { tapOffset ->
@@ -548,19 +618,22 @@ private fun PhotoViewerPage(
                 isLoading -> {
                     CircularProgressIndicator(
                         color = VaultColors.Primary,
-                        modifier = Modifier.size(36.dp),
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(30.dp),
                     )
                 }
 
                 decodeFailed -> {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.BrokenImage,
                             contentDescription = null,
                             tint = VaultColors.TextSecondary,
-                            modifier = Modifier.size(44.dp),
+                            modifier = Modifier.size(40.dp),
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = "Unable to decrypt photo",
                             style = MaterialTheme.typography.bodyMedium,
@@ -578,10 +651,12 @@ private fun PhotoViewerPage(
 private fun VideoViewerPage(
     item: VaultMediaItem,
     isActive: Boolean,
+    isDragging: Boolean,
     isMuted: Boolean,
     chromeVisible: Boolean,
     viewModel: VaultViewModel,
     onToggleChrome: () -> Unit,
+    onToggleMute: () -> Unit,
 ) {
     var resumePositionMs by remember(item.id) { mutableLongStateOf(0L) }
 
@@ -592,8 +667,12 @@ private fun VideoViewerPage(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black)
-                .clickable(onClick = onToggleChrome),
+                .background(VaultColors.Background)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onToggleChrome,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             val bmp = thumb
@@ -605,19 +684,21 @@ private fun VideoViewerPage(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
-            Surface(
-                shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.6f),
-                modifier = Modifier.size(60.dp),
+            Box(
+                modifier = Modifier
+                    .size(62.dp)
+                    .liquidGlass(
+                        shape = CircleShape,
+                        fillColor = VaultColors.GlassFillDark,
+                    ),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = "Play video",
-                        tint = Color.White,
-                        modifier = Modifier.size(34.dp),
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = "Play video",
+                    tint = Color.White,
+                    modifier = Modifier.size(32.dp),
+                )
             }
         }
         return
@@ -634,6 +715,7 @@ private fun VideoViewerPage(
     var durationMs by remember(item.id) { mutableLongStateOf(item.durationMs.coerceAtLeast(0L)) }
     var isScrubbing by remember(item.id) { mutableStateOf(false) }
     var scrubPositionMs by remember(item.id) { mutableLongStateOf(resumePositionMs) }
+    var wasPlayingBeforeDrag by remember(item.id) { mutableStateOf(false) }
 
     val exoPlayer = remember(item.id) {
         val blobFile = viewModel.repository.fileStore.blobFile(item.id)
@@ -671,6 +753,26 @@ private fun VideoViewerPage(
         exoPlayer.volume = if (isMuted) 0f else 1f
     }
 
+    // Pause during horizontal drag nudges without tearing down ExoPlayer, so
+    // aborted drags don't flash a thumbnail or rebuffer the encrypted stream.
+    LaunchedEffect(exoPlayer, isDragging) {
+        if (isDragging) {
+            if (exoPlayer.playWhenReady || exoPlayer.isPlaying) {
+                wasPlayingBeforeDrag = true
+                exoPlayer.playWhenReady = false
+                exoPlayer.pause()
+            }
+        } else if (wasPlayingBeforeDrag) {
+            wasPlayingBeforeDrag = false
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+                exoPlayer.playbackState != Player.STATE_ENDED
+            ) {
+                exoPlayer.playWhenReady = true
+                exoPlayer.play()
+            }
+        }
+    }
+
     DisposableEffect(exoPlayer, lifecycleOwner) {
         val playerListener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
@@ -699,6 +801,7 @@ private fun VideoViewerPage(
 
         val lifecycleObserver = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                wasPlayingBeforeDrag = false
                 exoPlayer.playWhenReady = false
                 exoPlayer.pause()
             }
@@ -732,11 +835,32 @@ private fun VideoViewerPage(
         }
     }
 
+    fun togglePlayback() {
+        when {
+            isEnded -> {
+                exoPlayer.seekTo(0L)
+                exoPlayer.playWhenReady = true
+            }
+            isPlaying -> {
+                exoPlayer.playWhenReady = false
+                exoPlayer.pause()
+            }
+            else -> {
+                exoPlayer.playWhenReady = true
+                exoPlayer.play()
+            }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
-            .clickable(onClick = onToggleChrome),
+            .background(VaultColors.Background)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onToggleChrome,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         AndroidView(
@@ -765,111 +889,103 @@ private fun VideoViewerPage(
         if (isBuffering && playerError == null) {
             CircularProgressIndicator(
                 color = VaultColors.Primary,
-                modifier = Modifier.size(38.dp),
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(32.dp),
             )
         }
 
         playerError?.let { msg ->
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .padding(24.dp)
+                    .liquidGlass(
+                        shape = RoundedCornerShape(24.dp),
+                        fillColor = VaultColors.GlassFillDark,
+                    )
+                    .padding(22.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.BrokenImage,
                     contentDescription = null,
                     tint = VaultColors.TextSecondary,
-                    modifier = Modifier.size(44.dp),
+                    modifier = Modifier.size(36.dp),
                 )
-                Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = msg,
                     style = MaterialTheme.typography.bodyMedium,
                     color = VaultColors.TextSecondary,
                 )
-                Spacer(modifier = Modifier.height(10.dp))
-                TextButton(
+                VercelPrimaryButton(
+                    text = "Retry",
                     onClick = {
                         playerError = null
                         isBuffering = true
                         exoPlayer.prepare()
                         exoPlayer.playWhenReady = true
                     },
-                ) {
-                    Text("Retry")
-                }
+                    modifier = Modifier.height(40.dp),
+                )
             }
         }
 
+        // Custom floating Liquid Glass video control pill cleanly above the bottom dock
         AnimatedVisibility(
             visible = chromeVisible && playerError == null,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.Center),
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.62f),
-                modifier = Modifier
-                    .size(68.dp)
-                    .clickable {
-                        when {
-                            isEnded -> {
-                                exoPlayer.seekTo(0L)
-                                exoPlayer.playWhenReady = true
-                            }
-                            isPlaying -> {
-                                exoPlayer.playWhenReady = false
-                                exoPlayer.pause()
-                            }
-                            else -> {
-                                exoPlayer.playWhenReady = true
-                                exoPlayer.play()
-                            }
-                        }
-                    },
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = when {
-                            isEnded -> Icons.Rounded.Replay
-                            isPlaying -> Icons.Rounded.Pause
-                            else -> Icons.Rounded.PlayArrow
-                        },
-                        contentDescription = when {
-                            isEnded -> "Replay"
-                            isPlaying -> "Pause"
-                            else -> "Play"
-                        },
-                        tint = Color.White,
-                        modifier = Modifier.size(38.dp),
-                    )
-                }
-            }
-        }
-
-        // Seek bar positioned cleanly above the bottom action bar.
-        AnimatedVisibility(
-            visible = chromeVisible && playerError == null,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(160)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(bottom = 72.dp),
+                .padding(start = 16.dp, end = 16.dp, bottom = 86.dp),
         ) {
-            Surface(
-                color = Color.Black.copy(alpha = 0.62f),
-                shape = RoundedCornerShape(14.dp),
+            val sliderMax = durationMs.coerceAtLeast(1L).toFloat()
+            val shownPosition = if (isScrubbing) scrubPositionMs else positionMs
+
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
+                    .liquidGlass(
+                        shape = RoundedCornerShape(24.dp),
+                        fillColor = VaultColors.GlassFillDark,
+                        sheenTopColor = Color.White.copy(alpha = 0.14f),
+                        borderWidth = 1.dp,
+                        borderBrush = glassBorderBrush(
+                            bright = Color.White.copy(alpha = 0.28f),
+                            mid = Color.White.copy(alpha = 0.12f),
+                            dim = Color.White.copy(alpha = 0.05f),
+                        ),
+                    )
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                val sliderMax = durationMs.coerceAtLeast(1L).toFloat()
-                val shownPosition = if (isScrubbing) scrubPositionMs else positionMs
-                Column(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    GlassIconButton(
+                        onClick = { togglePlayback() },
+                        size = 38.dp,
+                        fillColor = VaultColors.GlassFillActive,
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                isEnded -> Icons.Rounded.Replay
+                                isPlaying -> Icons.Rounded.Pause
+                                else -> Icons.Rounded.PlayArrow
+                            },
+                            contentDescription = when {
+                                isEnded -> "Replay"
+                                isPlaying -> "Pause"
+                                else -> "Play"
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+
                     Slider(
                         value = shownPosition.coerceIn(0L, durationMs.coerceAtLeast(1L)).toFloat(),
                         onValueChange = { value ->
@@ -885,24 +1001,42 @@ private fun VideoViewerPage(
                         colors = SliderDefaults.colors(
                             thumbColor = VaultColors.Primary,
                             activeTrackColor = VaultColors.Primary,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.3f),
+                            inactiveTrackColor = Color.White.copy(alpha = 0.24f),
                         ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp),
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+
+                    GlassIconButton(
+                        onClick = onToggleMute,
+                        size = 38.dp,
+                        fillColor = VaultColors.GlassFill,
                     ) {
-                        Text(
-                            text = formatVideoDuration(shownPosition),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.9f),
-                        )
-                        Text(
-                            text = formatVideoDuration(durationMs),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.72f),
+                        Icon(
+                            imageVector = if (isMuted) {
+                                Icons.AutoMirrored.Rounded.VolumeOff
+                            } else {
+                                Icons.AutoMirrored.Rounded.VolumeUp
+                            },
+                            contentDescription = if (isMuted) "Unmute" else "Mute",
+                            modifier = Modifier.size(18.dp),
                         )
                     }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 46.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "${formatDurationBadge(shownPosition)} / ${formatDurationBadge(durationMs)}",
+                        style = VaultTextStyles.MonoAudit,
+                        color = VaultColors.TextSecondary,
+                    )
                 }
             }
         }
@@ -917,60 +1051,123 @@ private fun MediaInfoDialog(
     val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
     val dateTakenLabel = item.originalDateTakenMs?.let { dateFormat.format(Date(it)) }
     val dateModifiedLabel = item.originalDateModifiedSec?.let { dateFormat.format(Date(it * 1_000L)) }
+    val encryptionBadge = if (item.isChunked) "64KB VLTV" else "VLTG"
     val encryptionLabel = if (item.isChunked) {
         "64KB Chunked VLTV (AES-256-GCM)"
     } else {
-        "AES-256-GCM VLTG"
+        "Single-stream VLTG (AES-256-GCM)"
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = VaultColors.SurfaceContainer,
-        title = { Text("Media details") },
-        text = {
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 380.dp)
+                .liquidGlass(
+                    shape = RoundedCornerShape(26.dp),
+                    fillColor = VaultColors.GlassFillDark,
+                    sheenTopColor = Color.White.copy(alpha = 0.14f),
+                    borderWidth = 1.dp,
+                    borderBrush = glassBorderBrush(
+                        bright = Color.White.copy(alpha = 0.30f),
+                        mid = Color.White.copy(alpha = 0.12f),
+                        dim = Color.White.copy(alpha = 0.05f),
+                    ),
+                )
+                .padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "Media details",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = VaultColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    GlassStatusPill(
+                        label = encryptionBadge,
+                        dotColor = VaultColors.Verified,
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                GlassIconButton(
+                    onClick = onDismiss,
+                    size = 32.dp,
+                    fillColor = VaultColors.GlassFill,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close",
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                InfoRow("Name", item.originalDisplayName)
-                InfoRow("Original folder", item.originalRelativePath ?: "Not recorded")
-                InfoRow("Type", item.mimeType)
-                if (dateTakenLabel != null) {
-                    InfoRow("Date taken", dateTakenLabel)
-                }
-                if (dateModifiedLabel != null) {
-                    InfoRow("Date modified", dateModifiedLabel)
-                }
+                InfoRow("Original name", item.originalDisplayName, mono = false)
+                InfoRow("Original folder", item.originalRelativePath ?: "Not recorded", mono = true)
+                InfoRow("MIME type", item.mimeType, mono = true)
                 if (item.width > 0 && item.height > 0) {
-                    InfoRow("Dimensions", "${item.width} × ${item.height}")
+                    InfoRow("Dimensions", "${item.width} × ${item.height}", mono = true)
                 }
                 if (item.type == MediaType.VIDEO && item.durationMs > 0L) {
-                    InfoRow("Duration", formatVideoDuration(item.durationMs))
+                    InfoRow("Duration", formatDurationBadge(item.durationMs), mono = true)
                 }
-                InfoRow("Original size", formatFileSize(item.plaintextSizeBytes))
-                HorizontalDivider(color = VaultColors.OutlineVariant)
-                InfoRow("Encryption", encryptionLabel)
+                InfoRow("Original size", formatVaultBytes(item.plaintextSizeBytes), mono = true)
+                if (dateTakenLabel != null) {
+                    InfoRow("Date taken", dateTakenLabel, mono = false)
+                }
+                if (dateModifiedLabel != null) {
+                    InfoRow("Date modified", dateModifiedLabel, mono = false)
+                }
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                InfoRow("Encryption", encryptionLabel, mono = true)
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close")
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                VercelPrimaryButton(
+                    text = "Done",
+                    onClick = onDismiss,
+                    modifier = Modifier.height(42.dp),
+                )
             }
-        },
-    )
+        }
+    }
 }
 
 @Composable
-private fun InfoRow(label: String, value: String) {
+private fun InfoRow(
+    label: String,
+    value: String,
+    mono: Boolean,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = VaultColors.TextSecondary,
+            text = label.uppercase(),
+            style = VaultTextStyles.GlassBadge,
+            color = VaultColors.TextTertiary,
         )
         Text(
             text = value,
-            style = MaterialTheme.typography.bodyMedium,
+            style = if (mono) VaultTextStyles.MonoAudit.copy(color = VaultColors.TextPrimary) else MaterialTheme.typography.bodyMedium,
             color = VaultColors.TextPrimary,
         )
     }

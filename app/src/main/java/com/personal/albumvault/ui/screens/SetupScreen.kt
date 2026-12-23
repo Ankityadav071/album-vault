@@ -1,8 +1,11 @@
 package com.personal.albumvault.ui.screens
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,22 +16,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.KeyOff
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,15 +46,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.personal.albumvault.core.crypto.KeyDerivation
+import com.personal.albumvault.ui.components.AmbientGlassBackdrop
+import com.personal.albumvault.ui.components.GlassCard
+import com.personal.albumvault.ui.components.GlassIconButton
+import com.personal.albumvault.ui.components.GlassStatusPill
 import com.personal.albumvault.ui.components.MAX_PIN_LENGTH
 import com.personal.albumvault.ui.components.MIN_PIN_LENGTH
 import com.personal.albumvault.ui.components.PinDots
 import com.personal.albumvault.ui.components.PinPad
+import com.personal.albumvault.ui.components.VercelPrimaryButton
+import com.personal.albumvault.ui.components.liquidGlass
 import com.personal.albumvault.ui.theme.VaultColors
 import com.personal.albumvault.ui.theme.VaultSpacing
+import com.personal.albumvault.ui.theme.VaultTextStyles
 
 private enum class SetupStep {
     CREATE_PIN,
@@ -71,6 +87,7 @@ fun SetupScreen(
     val confirmPinBuf = remember { CharArray(MAX_PIN_LENGTH) }
     var confirmPinLen by remember { mutableIntStateOf(0) }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var shakeCount by remember { mutableIntStateOf(0) }
     var acknowledgedDataLoss by remember { mutableStateOf(false) }
     var optInBiometric by remember { mutableStateOf(false) }
 
@@ -81,6 +98,7 @@ fun SetupScreen(
             firstPinLen = 0
             confirmPinLen = 0
             errorText = setupError
+            shakeCount++
             step = SetupStep.CREATE_PIN
             onClearSetupError()
         }
@@ -101,10 +119,7 @@ fun SetupScreen(
         return true
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = VaultColors.Background,
-    ) {
+    AmbientGlassBackdrop {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -118,8 +133,9 @@ fun SetupScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (step != SetupStep.CREATE_PIN) {
-                    IconButton(
+                    GlassIconButton(
                         enabled = !isBusy,
+                        size = 44.dp,
                         onClick = {
                             errorText = null
                             when (step) {
@@ -136,29 +152,41 @@ fun SetupScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Back",
+                            tint = VaultColors.TextPrimary,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 } else {
-                    Spacer(modifier = Modifier.size(48.dp))
+                    Spacer(modifier = Modifier.size(44.dp))
                 }
                 Spacer(modifier = Modifier.weight(1f))
                 OfflineBadge()
                 Spacer(modifier = Modifier.weight(1f))
-                Spacer(modifier = Modifier.size(48.dp))
+                Spacer(modifier = Modifier.size(44.dp))
             }
+
+            Spacer(modifier = Modifier.height(VaultSpacing.Md))
+
+            SetupStepIndicator(currentStep = step)
 
             Spacer(modifier = Modifier.height(VaultSpacing.Lg))
 
-            Surface(
-                modifier = Modifier.size(56.dp),
-                shape = CircleShape,
-                color = VaultColors.PrimaryContainer,
+            Box(
+                modifier = Modifier
+                    .size(58.dp)
+                    .liquidGlass(
+                        shape = RoundedCornerShape(18.dp),
+                        fillColor = VaultColors.GlassFillElevated,
+                        sheenTopColor = Color.White.copy(alpha = 0.22f),
+                        borderWidth = 1.dp,
+                    ),
+                contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Shield,
                     contentDescription = null,
                     tint = VaultColors.Primary,
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier.size(26.dp),
                 )
             }
 
@@ -168,11 +196,11 @@ fun SetupScreen(
                 SetupStep.CREATE_PIN -> {
                     Text(
                         text = "Set up Album Vault",
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.displaySmall,
                         color = VaultColors.TextPrimary,
                         textAlign = TextAlign.Center,
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = "Create a numeric PIN (4–12 digits). 6+ digits recommended.",
                         style = MaterialTheme.typography.bodyMedium,
@@ -185,12 +213,13 @@ fun SetupScreen(
                         enteredLength = firstPinLen,
                         minVisibleSlots = 6,
                         isError = errorText != null,
+                        shakeTrigger = shakeCount,
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     Text(
                         text = errorText ?: if (firstPinLen > 0) "$firstPinLen digits" else " ",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (errorText != null) VaultColors.Error else VaultColors.TextSecondary,
+                        style = VaultTextStyles.MonoAudit,
+                        color = if (errorText != null) VaultColors.Error else VaultColors.TextTertiary,
                         textAlign = TextAlign.Center,
                     )
                     Spacer(modifier = Modifier.height(VaultSpacing.Lg))
@@ -228,11 +257,11 @@ fun SetupScreen(
                 SetupStep.CONFIRM_PIN -> {
                     Text(
                         text = "Confirm your PIN",
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.displaySmall,
                         color = VaultColors.TextPrimary,
                         textAlign = TextAlign.Center,
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = "Enter the same $firstPinLen-digit PIN again to verify.",
                         style = MaterialTheme.typography.bodyMedium,
@@ -245,12 +274,13 @@ fun SetupScreen(
                         enteredLength = confirmPinLen,
                         minVisibleSlots = firstPinLen.coerceAtLeast(6),
                         isError = errorText != null,
+                        shakeTrigger = shakeCount,
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     Text(
                         text = errorText ?: if (confirmPinLen > 0) "$confirmPinLen digits" else " ",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (errorText != null) VaultColors.Error else VaultColors.TextSecondary,
+                        style = VaultTextStyles.MonoAudit,
+                        color = if (errorText != null) VaultColors.Error else VaultColors.TextTertiary,
                         textAlign = TextAlign.Center,
                     )
                     Spacer(modifier = Modifier.height(VaultSpacing.Lg))
@@ -282,6 +312,7 @@ fun SetupScreen(
                                 KeyDerivation.zeroize(confirmPinBuf)
                                 confirmPinLen = 0
                                 errorText = "PINs do not match. Please try again."
+                                shakeCount++
                             }
                         },
                     )
@@ -297,18 +328,22 @@ fun SetupScreen(
                             step = SetupStep.CREATE_PIN
                         },
                     ) {
-                        Text("Start over")
+                        Text(
+                            text = "Start over",
+                            style = VaultTextStyles.TabularMeta,
+                            color = VaultColors.TextSecondary,
+                        )
                     }
                 }
 
                 SetupStep.ACKNOWLEDGE -> {
                     Text(
-                        text = "Before you begin",
-                        style = MaterialTheme.typography.headlineMedium,
+                        text = "Confirm safety",
+                        style = MaterialTheme.typography.displaySmall,
                         color = VaultColors.TextPrimary,
                         textAlign = TextAlign.Center,
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = "Your media is encrypted locally with AES-256-GCM and never leaves your device.",
                         style = MaterialTheme.typography.bodyMedium,
@@ -318,34 +353,54 @@ fun SetupScreen(
 
                     Spacer(modifier = Modifier.height(VaultSpacing.Lg))
 
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        color = VaultColors.SurfaceContainer,
-                        border = BorderStroke(1.dp, VaultColors.OutlineVariant),
+                    GlassCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 420.dp),
+                        shape = RoundedCornerShape(22.dp),
+                        elevated = true,
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { acknowledgedDataLoss = !acknowledgedDataLoss }
-                                .padding(VaultSpacing.Md),
-                            verticalAlignment = Alignment.Top,
-                        ) {
-                            Checkbox(
-                                checked = acknowledgedDataLoss,
-                                onCheckedChange = { acknowledgedDataLoss = it },
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            SafetyChecklistRow(
+                                icon = Icons.Rounded.DeleteForever,
+                                title = "Uninstall wipes vault",
+                                description = "Removing Album Vault permanently deletes all encrypted media stored inside the app sandbox.",
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            HorizontalDivider(
+                                color = VaultColors.OutlineVariant,
+                                thickness = 0.8.dp,
+                                modifier = Modifier.padding(horizontal = VaultSpacing.Md),
+                            )
+                            SafetyChecklistRow(
+                                icon = Icons.Rounded.KeyOff,
+                                title = "Forgotten PIN cannot be reset",
+                                description = "There is no cloud account or backdoor. Save an encrypted .vaultbackup file and passphrase for recovery.",
+                            )
+                            HorizontalDivider(
+                                color = VaultColors.OutlineVariant,
+                                thickness = 0.8.dp,
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { acknowledgedDataLoss = !acknowledgedDataLoss }
+                                    .padding(horizontal = 12.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = acknowledgedDataLoss,
+                                    onCheckedChange = { acknowledgedDataLoss = it },
+                                    colors = CheckboxDefaults.colors(
+                                        checkedColor = VaultColors.Primary,
+                                        checkmarkColor = VaultColors.OnPrimary,
+                                        uncheckedColor = VaultColors.TextTertiary,
+                                    ),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = "No cloud recovery",
+                                    text = "I understand there is no cloud recovery",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = VaultColors.TextPrimary,
-                                )
-                                Text(
-                                    text = "I understand that uninstalling Album Vault or forgetting my PIN permanently deletes my vault unless I have saved an encrypted .vaultbackup file and passphrase.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = VaultColors.TextSecondary,
                                 )
                             }
                         }
@@ -353,25 +408,41 @@ fun SetupScreen(
 
                     if (biometricAvailable) {
                         Spacer(modifier = Modifier.height(VaultSpacing.Md))
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(18.dp),
-                            color = VaultColors.SurfaceContainer,
-                            border = BorderStroke(1.dp, VaultColors.OutlineVariant),
+                        GlassCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 420.dp),
+                            shape = RoundedCornerShape(22.dp),
+                            elevated = optInBiometric,
+                            onClick = { optInBiometric = !optInBiometric },
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { optInBiometric = !optInBiometric }
                                     .padding(horizontal = VaultSpacing.Md, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Fingerprint,
-                                    contentDescription = null,
-                                    tint = VaultColors.Primary,
-                                    modifier = Modifier.size(28.dp),
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .liquidGlass(
+                                            shape = RoundedCornerShape(12.dp),
+                                            fillColor = if (optInBiometric) {
+                                                VaultColors.Primary.copy(alpha = 0.16f)
+                                            } else {
+                                                VaultColors.GlassFill
+                                            },
+                                            borderWidth = 0.8.dp,
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Fingerprint,
+                                        contentDescription = null,
+                                        tint = if (optInBiometric) VaultColors.Primary else VaultColors.TextSecondary,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
@@ -388,6 +459,13 @@ fun SetupScreen(
                                 Switch(
                                     checked = optInBiometric,
                                     onCheckedChange = { optInBiometric = it },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = VaultColors.OnPrimary,
+                                        checkedTrackColor = VaultColors.Primary,
+                                        uncheckedThumbColor = VaultColors.TextSecondary,
+                                        uncheckedTrackColor = VaultColors.SurfaceContainerHigh,
+                                        uncheckedBorderColor = VaultColors.Outline,
+                                    ),
                                 )
                             }
                         }
@@ -395,17 +473,18 @@ fun SetupScreen(
 
                     Spacer(modifier = Modifier.height(VaultSpacing.Xl))
 
-                    Button(
+                    VercelPrimaryButton(
+                        text = if (isBusy) "Creating vault…" else "Create Vault",
+                        enabled = acknowledgedDataLoss && !isBusy && firstPinLen >= MIN_PIN_LENGTH,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(52.dp),
-                        enabled = acknowledgedDataLoss && !isBusy && firstPinLen >= MIN_PIN_LENGTH,
-                        shape = RoundedCornerShape(16.dp),
+                            .widthIn(max = 420.dp),
                         onClick = {
                             if (firstPinLen < MIN_PIN_LENGTH) {
                                 errorText = "Please enter your PIN again."
+                                shakeCount++
                                 step = SetupStep.CREATE_PIN
-                                return@Button
+                                return@VercelPrimaryButton
                             }
                             val pinCopy = firstPinBuf.copyOfRange(0, firstPinLen)
                             KeyDerivation.zeroize(firstPinBuf)
@@ -414,12 +493,7 @@ fun SetupScreen(
                             confirmPinLen = 0
                             onCreateVault(pinCopy, optInBiometric)
                         },
-                    ) {
-                        Text(
-                            text = if (isBusy) "Creating vault…" else "Create vault",
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
+                    )
                 }
             }
         }
@@ -427,29 +501,124 @@ fun SetupScreen(
 }
 
 @Composable
-fun OfflineBadge(modifier: Modifier = Modifier) {
-    Surface(
-        modifier = modifier,
-        shape = CircleShape,
-        color = VaultColors.VerifiedContainer,
-        border = BorderStroke(1.dp, VaultColors.Verified.copy(alpha = 0.35f)),
+private fun SetupStepIndicator(currentStep: SetupStep) {
+    val steps = listOf(
+        SetupStep.CREATE_PIN to "01 PIN",
+        SetupStep.CONFIRM_PIN to "02 Confirm",
+        SetupStep.ACKNOWLEDGE to "03 Confirm Safety",
+    )
+    val currentIndex = steps.indexOfFirst { it.first == currentStep }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        steps.forEachIndexed { index, (_, label) ->
+            val isActive = index == currentIndex
+            val isDone = index < currentIndex
+            val fillColor by animateColorAsState(
+                targetValue = when {
+                    isActive -> VaultColors.GlassFillActive
+                    isDone -> VaultColors.GlassFill
+                    else -> Color.Transparent
+                },
+                animationSpec = tween(180),
+                label = "stepPillFill",
+            )
+            val dotColor = when {
+                isDone -> VaultColors.Verified
+                isActive -> VaultColors.Primary
+                else -> VaultColors.TextTertiary.copy(alpha = 0.45f)
+            }
+            val textColor = when {
+                isActive -> VaultColors.TextPrimary
+                isDone -> VaultColors.TextSecondary
+                else -> VaultColors.TextTertiary
+            }
+
+            Row(
+                modifier = Modifier
+                    .liquidGlass(
+                        shape = RoundedCornerShape(999.dp),
+                        fillColor = fillColor,
+                        sheenTopColor = if (isActive) Color.White.copy(alpha = 0.16f) else Color.Transparent,
+                        borderWidth = 0.8.dp,
+                    )
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(dotColor),
+                )
+                Text(
+                    text = label,
+                    style = VaultTextStyles.MonoAudit.copy(
+                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                    ),
+                    color = textColor,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SafetyChecklistRow(
+    icon: ImageVector,
+    title: String,
+    description: String,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(VaultSpacing.Md),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .liquidGlass(
+                    shape = RoundedCornerShape(10.dp),
+                    fillColor = VaultColors.GlassFill,
+                    borderWidth = 0.8.dp,
+                ),
+            contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = Icons.Rounded.VerifiedUser,
+                imageVector = icon,
                 contentDescription = null,
-                tint = VaultColors.Verified,
-                modifier = Modifier.size(14.dp),
+                tint = VaultColors.Warning,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = VaultColors.TextPrimary,
             )
             Text(
-                text = "100% offline • Zero internet permission",
-                style = MaterialTheme.typography.labelMedium,
-                color = VaultColors.Verified,
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = VaultColors.TextSecondary,
             )
         }
     }
+}
+
+@Composable
+fun OfflineBadge(modifier: Modifier = Modifier) {
+    GlassStatusPill(
+        label = "ZERO INTERNET PERMISSION",
+        modifier = modifier,
+        dotColor = VaultColors.Verified,
+    )
 }

@@ -12,7 +12,9 @@ import java.io.IOException
 
 /**
  * Media3 [DataSource] that decrypts VLTV chunked files on demand in memory.
- * Copies the DEK on [open] and zeroes it on [close]. Never writes temp files.
+ * Copies the DEK on [open] and zeroes it on [close]. When [ownsProvidedDek] is true,
+ * the array returned by [dekProvider] is also zeroed immediately after copying (including
+ * on failure) so no transient DEK copy lingers until GC. Never writes temp files.
  */
 @UnstableApi
 class EncryptedChunkDataSource(

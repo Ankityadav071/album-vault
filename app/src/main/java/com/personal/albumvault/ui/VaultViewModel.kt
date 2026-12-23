@@ -15,6 +15,7 @@ import com.personal.albumvault.core.model.PendingDeleteEntry
 import com.personal.albumvault.core.model.VaultAlbum
 import com.personal.albumvault.core.model.VaultHeader
 import com.personal.albumvault.core.model.VaultIndex
+import com.personal.albumvault.core.model.VaultIntegrityReport
 import com.personal.albumvault.core.model.VaultMediaItem
 import com.personal.albumvault.core.security.BiometricKeyManager
 import com.personal.albumvault.core.security.LockoutManager
@@ -52,6 +53,12 @@ enum class ScreenState {
     UNLOCKED,
 }
 
+data class BackupStatus(
+    val message: String,
+    val isError: Boolean = false,
+    val inProgress: Boolean = false,
+)
+
 data class VaultUiState(
     val screenState: ScreenState = ScreenState.LOADING,
     val header: VaultHeader? = null,
@@ -62,13 +69,15 @@ data class VaultUiState(
     val isBusy: Boolean = false,
     val busyLabel: String? = null,
     val importProgress: MediaImporter.ImportProgress? = null,
-    val backupStatus: String? = null,
+    val backupStatus: BackupStatus? = null,
     val toastMessage: String? = null,
     val showCloudTip: Boolean = false,
     val biometricAvailable: Boolean = false,
     val biometricInvalidatedNote: String? = null,
     val changePinError: String? = null,
     val setupError: String? = null,
+    val integrityReport: VaultIntegrityReport? = null,
+    val freeSpaceBytes: Long = 0L,
 )
 
 class VaultViewModel(
@@ -209,6 +218,8 @@ class VaultViewModel(
                 changePinError = null,
                 backupStatus = null,
                 setupError = null,
+                integrityReport = null,
+                freeSpaceBytes = 0L,
                 isBusy = false,
                 busyLabel = null,
             )
@@ -859,9 +870,19 @@ class VaultViewModel(
     fun changePin(currentPin: CharArray, newPin: CharArray, onSuccess: () -> Unit) {
         val startEpoch = lockEpoch.get()
         viewModelScope.launch {
+            if (lockEpoch.get() != startEpoch || !session.isUnlocked) {
+                KeyDerivation.zeroize(currentPin)
+                KeyDerivation.zeroize(newPin)
+                return@launch
+            }
             _uiState.update { it.copy(changePinError = null) }
             val preHeader = withContext(Dispatchers.IO) {
                 runCatching { repository.readHeader() }.getOrNull()
+            }
+            if (lockEpoch.get() != startEpoch || !session.isUnlocked) {
+                KeyDerivation.zeroize(currentPin)
+                KeyDerivation.zeroize(newPin)
+                return@launch
             }
             if (preHeader != null) {
                 val remaining = LockoutManager.remainingCooldownMs(
@@ -891,6 +912,12 @@ class VaultViewModel(
                 }
                 val updatedHeader = withContext(Dispatchers.IO) {
                     runCatching { repository.readHeader() }.getOrNull()
+                }
+                if (lockEpoch.get() != startEpoch || !session.isUnlocked) {
+                    if (lockEpoch.get() == startEpoch) {
+                        _uiState.update { it.copy(isBusy = false, busyLabel = null) }
+                    }
+                    return@launch
                 }
                 if (changed) {
                     cooldownTickerJob?.cancel()
@@ -937,12 +964,16 @@ class VaultViewModel(
                 }
                 throw e
             } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        busyLabel = null,
-                        changePinError = e.message ?: "Failed to update PIN.",
-                    )
+                if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyLabel = null,
+                            changePinError = e.message ?: "Failed to update PIN.",
+                        )
+                    }
+                } else if (lockEpoch.get() == startEpoch) {
+                    _uiState.update { it.copy(isBusy = false, busyLabel = null) }
                 }
             } finally {
                 KeyDerivation.zeroize(currentPin)
@@ -956,22 +987,177 @@ class VaultViewModel(
     }
 
     fun updateAutoLockTimeout(timeout: AutoLockTimeout) {
+        val startEpoch = lockEpoch.get()
         viewModelScope.launch {
             val header = withContext(Dispatchers.IO) {
                 repository.updateAutoLockTimeout(timeout)
                 repository.readHeader()
             }
-            _uiState.update { it.copy(header = header) }
+            if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                _uiState.update { it.copy(header = header) }
+            }
         }
     }
 
     fun markCloudTipSeen() {
+        val startEpoch = lockEpoch.get()
         viewModelScope.launch {
             val header = withContext(Dispatchers.IO) {
                 repository.markCloudTipSeen()
                 repository.readHeader()
             }
-            _uiState.update { it.copy(header = header, showCloudTip = false) }
+            if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                _uiState.update { it.copy(header = header, showCloudTip = false) }
+            }
+        }
+    }
+
+    fun setFavorite(mediaIds: Set<String>, favorite: Boolean) {
+        if (mediaIds.isEmpty()) return
+        val startEpoch = lockEpoch.get()
+        viewModelScope.launch {
+            try {
+                val updated = withContext(Dispatchers.IO) {
+                    repository.setFavorite(mediaIds, favorite)
+                    repository.loadIndex()
+                }
+                if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                    val label = if (favorite) {
+                        if (mediaIds.size == 1) "Added to favorites." else "Added ${mediaIds.size} to favorites."
+                    } else {
+                        if (mediaIds.size == 1) "Removed from favorites." else "Removed ${mediaIds.size} from favorites."
+                    }
+                    _uiState.update { it.copy(index = updated, toastMessage = label) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                    _uiState.update { it.copy(toastMessage = e.message ?: "Could not update favorite.") }
+                }
+            }
+        }
+    }
+
+    fun refreshStorageMetrics() {
+        val startEpoch = lockEpoch.get()
+        viewModelScope.launch {
+            val free = withContext(Dispatchers.IO) {
+                runCatching { repository.fileStore.freeSpaceBytes() }.getOrDefault(0L)
+            }
+            if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                _uiState.update { it.copy(freeSpaceBytes = free) }
+            }
+        }
+    }
+
+    fun verifyVaultIntegrity() {
+        val startEpoch = lockEpoch.get()
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isBusy = true,
+                    busyLabel = "Verifying encrypted vault…",
+                )
+            }
+            try {
+                val (report, freeBytes) = withContext(Dispatchers.IO) {
+                    val res = repository.verifyIntegrity { current, total ->
+                        _uiState.update { state ->
+                            if (lockEpoch.get() == startEpoch && session.isUnlocked && state.isBusy) {
+                                state.copy(busyLabel = "Verifying $current / $total…")
+                            } else {
+                                state
+                            }
+                        }
+                    }
+                    res to runCatching { repository.fileStore.freeSpaceBytes() }.getOrDefault(0L)
+                }
+                if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyLabel = null,
+                            integrityReport = report,
+                            freeSpaceBytes = freeBytes,
+                            toastMessage = if (report.isHealthy && report.orphanCount == 0) {
+                                "All ${report.totalItems} encrypted items verified."
+                            } else {
+                                "Integrity scan finished."
+                            },
+                        )
+                    }
+                } else if (lockEpoch.get() == startEpoch) {
+                    _uiState.update { it.copy(isBusy = false, busyLabel = null) }
+                }
+            } catch (e: CancellationException) {
+                if (lockEpoch.get() == startEpoch) {
+                    _uiState.update { it.copy(isBusy = false, busyLabel = null) }
+                }
+                throw e
+            } catch (e: Exception) {
+                if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyLabel = null,
+                            toastMessage = e.message ?: "Integrity check failed.",
+                        )
+                    }
+                } else if (lockEpoch.get() == startEpoch) {
+                    _uiState.update { it.copy(isBusy = false, busyLabel = null) }
+                }
+            }
+        }
+    }
+
+    fun cleanupOrphans() {
+        val currentReport = _uiState.value.integrityReport ?: return
+        if (currentReport.orphanCount == 0) return
+        val startEpoch = lockEpoch.get()
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, busyLabel = "Cleaning orphaned files…") }
+            try {
+                val removed = withContext(Dispatchers.IO) {
+                    repository.cleanupOrphans(currentReport.orphanBlobIds, currentReport.orphanThumbIds)
+                }
+                val refreshedReport = withContext(Dispatchers.IO) {
+                    repository.verifyIntegrity()
+                }
+                val free = withContext(Dispatchers.IO) {
+                    runCatching { repository.fileStore.freeSpaceBytes() }.getOrDefault(0L)
+                }
+                if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyLabel = null,
+                            integrityReport = refreshedReport,
+                            freeSpaceBytes = free,
+                            toastMessage = "Removed $removed orphaned file(s).",
+                        )
+                    }
+                } else if (lockEpoch.get() == startEpoch) {
+                    _uiState.update { it.copy(isBusy = false, busyLabel = null) }
+                }
+            } catch (e: CancellationException) {
+                if (lockEpoch.get() == startEpoch) {
+                    _uiState.update { it.copy(isBusy = false, busyLabel = null) }
+                }
+                throw e
+            } catch (e: Exception) {
+                if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyLabel = null,
+                            toastMessage = e.message ?: "Cleanup failed.",
+                        )
+                    }
+                } else if (lockEpoch.get() == startEpoch) {
+                    _uiState.update { it.copy(isBusy = false, busyLabel = null) }
+                }
+            }
         }
     }
 
@@ -982,7 +1168,7 @@ class VaultViewModel(
                 it.copy(
                     isBusy = true,
                     busyLabel = "Exporting encrypted backup…",
-                    backupStatus = "Exporting encrypted backup…",
+                    backupStatus = BackupStatus("Exporting encrypted backup…", inProgress = true),
                 )
             }
             try {
@@ -1011,7 +1197,7 @@ class VaultViewModel(
                         it.copy(
                             isBusy = false,
                             busyLabel = null,
-                            backupStatus = "Backup exported successfully.",
+                            backupStatus = BackupStatus("Backup exported successfully."),
                             toastMessage = "Encrypted backup exported.",
                         )
                     }
@@ -1029,7 +1215,7 @@ class VaultViewModel(
                         it.copy(
                             isBusy = false,
                             busyLabel = null,
-                            backupStatus = "Export failed: ${e.message ?: "unknown error"}",
+                            backupStatus = BackupStatus("Export failed: ${e.message ?: "unknown error"}", isError = true),
                             toastMessage = "Backup export failed.",
                         )
                     }
@@ -1054,7 +1240,7 @@ class VaultViewModel(
                 it.copy(
                     isBusy = true,
                     busyLabel = "Verifying & restoring backup…",
-                    backupStatus = "Verifying & restoring backup…",
+                    backupStatus = BackupStatus("Verifying & restoring backup…", inProgress = true),
                 )
             }
             try {
@@ -1103,8 +1289,9 @@ class VaultViewModel(
                         cooldownRemainingMs = 0L,
                         isBusy = false,
                         busyLabel = null,
+                        integrityReport = null,
                         biometricInvalidatedNote = null,
-                        backupStatus = "Restored ${index.items.size} items across ${index.albums.size} albums.",
+                        backupStatus = BackupStatus("Restored ${index.items.size} items across ${index.albums.size} albums."),
                         toastMessage = "Backup restored.",
                     )
                 }
@@ -1119,7 +1306,7 @@ class VaultViewModel(
                         it.copy(
                             isBusy = false,
                             busyLabel = null,
-                            backupStatus = "Restore failed: ${e.message}",
+                            backupStatus = BackupStatus("Restore failed: ${e.message}", isError = true),
                             toastMessage = e.message ?: "Restore failed.",
                         )
                     }
@@ -1130,7 +1317,7 @@ class VaultViewModel(
                         it.copy(
                             isBusy = false,
                             busyLabel = null,
-                            backupStatus = "Restore failed: ${e.message ?: "unknown error"}",
+                            backupStatus = BackupStatus("Restore failed: ${e.message ?: "unknown error"}", isError = true),
                             toastMessage = "Backup restore failed.",
                         )
                     }

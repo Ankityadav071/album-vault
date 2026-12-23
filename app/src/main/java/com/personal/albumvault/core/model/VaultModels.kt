@@ -63,6 +63,7 @@ data class VaultMediaItem(
     val isChunked: Boolean,
     val createdAtMs: Long,
     val importedAtMs: Long,
+    val isFavorite: Boolean = false,
 )
 
 @Serializable
@@ -79,3 +80,21 @@ data class VaultIndex(
     val items: List<VaultMediaItem> = emptyList(),
     val pendingDeletes: List<PendingDeleteEntry> = emptyList(),
 )
+
+data class VaultIntegrityReport(
+    val totalItems: Int,
+    val validItems: Int,
+    val missingBlobIds: List<String>,
+    val corruptBlobIds: List<String>,
+    val missingThumbIds: List<String>,
+    val orphanBlobIds: List<String>,
+    val orphanThumbIds: List<String>,
+    val totalPhotoBytes: Long,
+    val totalVideoBytes: Long,
+) {
+    val isHealthy: Boolean
+        get() = missingBlobIds.isEmpty() && corruptBlobIds.isEmpty() && missingThumbIds.isEmpty()
+
+    val orphanCount: Int
+        get() = orphanBlobIds.size + orphanThumbIds.size
+}

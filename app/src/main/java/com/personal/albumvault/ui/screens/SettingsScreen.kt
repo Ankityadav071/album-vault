@@ -1,76 +1,93 @@
 package com.personal.albumvault.ui.screens
 
+import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.personal.albumvault.BuildConfig
 import com.personal.albumvault.core.model.AutoLockTimeout
+import com.personal.albumvault.core.model.MediaType
+import com.personal.albumvault.core.model.VaultIntegrityReport
 import com.personal.albumvault.ui.VaultViewModel
+import com.personal.albumvault.ui.components.AmbientGlassBackdrop
 import com.personal.albumvault.ui.components.BackupExportPassphraseDialog
 import com.personal.albumvault.ui.components.BackupRestoreDialog
 import com.personal.albumvault.ui.components.ChangePinDialog
+import com.personal.albumvault.ui.components.GlassCard
+import com.personal.albumvault.ui.components.GlassIconButton
+import com.personal.albumvault.ui.components.GlassSecondaryButton
+import com.personal.albumvault.ui.components.GlassSegmentedControl
+import com.personal.albumvault.ui.components.GlassStatusPill
+import com.personal.albumvault.ui.components.formatVaultBytes
+import com.personal.albumvault.ui.components.liquidGlass
 import com.personal.albumvault.ui.theme.VaultColors
 import com.personal.albumvault.ui.theme.VaultSpacing
+import com.personal.albumvault.ui.theme.VaultTextStyles
 
 private data class SecurityAuditCheck(
+    val badge: String,
     val title: String,
     val detail: String,
     val passed: Boolean,
 )
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     viewModel: VaultViewModel,
@@ -85,6 +102,18 @@ fun SettingsScreen(
     val biometricEnabled = uiState.header?.biometricWrap != null
     val currentTimeout = uiState.header?.autoLockTimeout ?: AutoLockTimeout.IMMEDIATE
 
+    val photoBytes = remember(uiState.index.items) {
+        uiState.index.items.filter { it.type == MediaType.PHOTO }.sumOf { it.plaintextSizeBytes }
+    }
+    val videoBytes = remember(uiState.index.items) {
+        uiState.index.items.filter { it.type == MediaType.VIDEO }.sumOf { it.plaintextSizeBytes }
+    }
+    val freeBytes = uiState.freeSpaceBytes
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshStorageMetrics()
+    }
+
     var showChangePinDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
     var showRestoreDialog by remember { mutableStateOf(false) }
@@ -92,333 +121,327 @@ fun SettingsScreen(
     val auditChecks = remember(isFlagSecureActive, context) {
         buildSecurityAuditChecks(context, isFlagSecureActive)
     }
+    val allAuditPassed = remember(auditChecks) { auditChecks.all { it.passed } }
 
-    Scaffold(
-        containerColor = VaultColors.Background,
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = VaultColors.Background,
-                    titleContentColor = VaultColors.TextPrimary,
-                ),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                title = { Text("Settings") },
-            )
-        },
-    ) { innerPadding ->
+    AmbientGlassBackdrop {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = VaultSpacing.Md, vertical = VaultSpacing.Sm),
-            verticalArrangement = Arrangement.spacedBy(VaultSpacing.Md),
+                .statusBarsPadding(),
         ) {
-            SectionHeader("Security")
-            SettingsCard {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
+            // Minimal frosted top bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = VaultSpacing.Md, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                GlassIconButton(
+                    onClick = onBack,
+                    size = 42.dp,
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = "Settings",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = VaultColors.TextPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+                GlassStatusPill(
+                    label = "OFFLINE",
+                    dotColor = VaultColors.Verified,
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = VaultSpacing.Md, vertical = VaultSpacing.Sm),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                // 1. Storage & Health
+                SectionHeader("STORAGE & HEALTH")
+                SettingsGlassCard {
+                    StorageBreakdownSection(
+                        photoBytes = photoBytes,
+                        videoBytes = videoBytes,
+                        freeBytes = freeBytes,
+                    )
+                    GlassHairlineDivider()
+                    IntegrityCheckSection(
+                        report = uiState.integrityReport,
+                        isBusy = uiState.isBusy,
+                        onVerify = { viewModel.verifyVaultIntegrity() },
+                        onCleanOrphans = { viewModel.cleanupOrphans() },
+                    )
+                }
+
+                // 2. Security
+                SectionHeader("SECURITY")
+                SettingsGlassCard {
+                    SettingsActionRow(
+                        icon = Icons.Rounded.Key,
+                        title = "Change PIN",
+                        subtitle = "Re-wraps vault key with a new daily PIN",
+                        onClick = {
                             viewModel.clearChangePinError()
                             showChangePinDialog = true
-                        }
-                        .padding(VaultSpacing.Md),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Key,
-                        contentDescription = null,
-                        tint = VaultColors.Primary,
-                    )
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Change PIN", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "Re-wraps vault key with a new daily PIN",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = VaultColors.TextSecondary,
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = VaultColors.TextSecondary,
-                    )
-                }
-
-                HorizontalDivider(color = VaultColors.OutlineVariant)
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(VaultSpacing.Md),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Fingerprint,
-                        contentDescription = null,
-                        tint = if (uiState.biometricAvailable) {
-                            VaultColors.Primary
-                        } else {
-                            VaultColors.TextSecondary.copy(alpha = 0.5f)
                         },
                     )
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Fingerprint unlock",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = if (uiState.biometricAvailable || biometricEnabled) {
-                                VaultColors.TextPrimary
-                            } else {
-                                VaultColors.TextSecondary
-                            },
-                        )
-                        Text(
-                            text = if (uiState.biometricAvailable) {
-                                "Class 3 (strong) biometric shortcut"
-                            } else {
-                                "Unavailable — enroll a strong fingerprint in Android settings"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = VaultColors.TextSecondary,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Switch(
-                        checked = biometricEnabled,
-                        enabled = uiState.biometricAvailable || biometricEnabled,
-                        onCheckedChange = { enabled ->
-                            if (enabled) {
-                                onPromptBiometricEnroll()
-                            } else {
-                                viewModel.disableBiometric()
-                            }
-                        },
-                    )
-                }
 
-                if (uiState.biometricInvalidatedNote != null) {
+                    GlassHairlineDivider()
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = VaultSpacing.Md, end = VaultSpacing.Md, bottom = VaultSpacing.Md),
-                        verticalAlignment = Alignment.Top,
+                            .padding(horizontal = VaultSpacing.Md, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.WarningAmber,
-                            contentDescription = null,
-                            tint = VaultColors.Warning,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = uiState.biometricInvalidatedNote!!,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = VaultColors.Warning,
-                        )
-                    }
-                }
-
-                HorizontalDivider(color = VaultColors.OutlineVariant)
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(VaultSpacing.Md),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.Timer,
-                            contentDescription = null,
-                            tint = VaultColors.Primary,
+                        SettingsIconBadge(
+                            icon = Icons.Rounded.Fingerprint,
+                            tint = if (uiState.biometricAvailable || biometricEnabled) {
+                                VaultColors.TextPrimary
+                            } else {
+                                VaultColors.TextTertiary
+                            },
                         )
                         Spacer(modifier = Modifier.width(14.dp))
-                        Column {
-                            Text("Auto-lock timing", style = MaterialTheme.typography.titleSmall)
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "Lock vault after leaving the app",
+                                text = "Biometric unlock",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (uiState.biometricAvailable || biometricEnabled) {
+                                    VaultColors.TextPrimary
+                                } else {
+                                    VaultColors.TextSecondary
+                                },
+                            )
+                            Text(
+                                text = if (uiState.biometricAvailable) {
+                                    "Class 3 (strong) biometric shortcut"
+                                } else {
+                                    "Unavailable — enroll strong biometric in system settings"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = VaultColors.TextSecondary,
                             )
                         }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Switch(
+                            checked = biometricEnabled,
+                            enabled = uiState.biometricAvailable || biometricEnabled,
+                            onCheckedChange = { enabled ->
+                                if (enabled) {
+                                    onPromptBiometricEnroll()
+                                } else {
+                                    viewModel.disableBiometric()
+                                }
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = VaultColors.OnPrimary,
+                                checkedTrackColor = VaultColors.Primary,
+                                uncheckedThumbColor = VaultColors.TextSecondary,
+                                uncheckedTrackColor = VaultColors.GlassFillElevated,
+                                uncheckedBorderColor = VaultColors.GlassBorderMid,
+                            ),
+                        )
                     }
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+
+                    if (uiState.biometricInvalidatedNote != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = VaultSpacing.Md, end = VaultSpacing.Md, bottom = 14.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = VaultColors.Warning,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = uiState.biometricInvalidatedNote!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = VaultColors.Warning,
+                            )
+                        }
+                    }
+
+                    GlassHairlineDivider()
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(VaultSpacing.Md),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        AutoLockTimeout.entries.forEach { option ->
-                            val label = when (option) {
-                                AutoLockTimeout.IMMEDIATE -> "Immediate"
-                                AutoLockTimeout.SECONDS_30 -> "30s"
-                                AutoLockTimeout.MINUTE_1 -> "1m"
-                                AutoLockTimeout.MINUTES_5 -> "5m"
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            SettingsIconBadge(
+                                icon = Icons.Rounded.Timer,
+                                tint = VaultColors.TextPrimary,
+                            )
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column {
+                                Text(
+                                    text = "Auto-lock timing",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = VaultColors.TextPrimary,
+                                )
+                                Text(
+                                    text = "Lock vault after leaving the app",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = VaultColors.TextSecondary,
+                                )
                             }
-                            FilterChip(
-                                selected = option == currentTimeout,
-                                onClick = { viewModel.updateAutoLockTimeout(option) },
-                                label = {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 1,
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = VaultColors.PrimaryContainer,
-                                    selectedLabelColor = VaultColors.Primary,
-                                ),
+                        }
+
+                        val timeoutOptions = remember { listOf("Now", "30s", "1m", "5m") }
+                        val selectedIndex = AutoLockTimeout.entries.indexOf(currentTimeout).coerceAtLeast(0)
+                        GlassSegmentedControl(
+                            options = timeoutOptions,
+                            selectedIndex = selectedIndex,
+                            onSelected = { index ->
+                                viewModel.updateAutoLockTimeout(AutoLockTimeout.entries[index])
+                            },
+                        )
+                    }
+                }
+
+                // 3. Encrypted Backup
+                SectionHeader("ENCRYPTED BACKUP")
+                SettingsGlassCard {
+                    SettingsActionRow(
+                        icon = Icons.Rounded.Upload,
+                        title = "Export encrypted backup",
+                        subtitle = "Creates a passphrase-protected .vaultbackup archive",
+                        enabled = !uiState.isBusy,
+                        onClick = { showExportDialog = true },
+                    )
+                    GlassHairlineDivider()
+                    SettingsActionRow(
+                        icon = Icons.Rounded.Download,
+                        title = "Restore from backup",
+                        subtitle = "Replaces local vault after full integrity verification",
+                        enabled = !uiState.isBusy,
+                        onClick = { showRestoreDialog = true },
+                    )
+
+                    val status = uiState.backupStatus
+                    if (status != null) {
+                        GlassHairlineDivider()
+                        val dotColor = when {
+                            status.isError -> VaultColors.Error
+                            status.inProgress -> VaultColors.Warning
+                            else -> VaultColors.Verified
+                        }
+                        val statusBadge = when {
+                            status.isError -> "ERROR"
+                            status.inProgress -> "ACTIVE"
+                            else -> "DONE"
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = VaultSpacing.Md, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            GlassStatusPill(
+                                label = statusBadge,
+                                dotColor = dotColor,
+                            )
+                            Text(
+                                text = status.message,
+                                style = VaultTextStyles.TabularMeta,
+                                color = if (status.isError) VaultColors.Error else VaultColors.TextSecondary,
+                                modifier = Modifier.weight(1f),
                             )
                         }
                     }
                 }
-            }
 
-            SectionHeader("Backup & Restore")
-            SettingsCard {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = !uiState.isBusy) { showExportDialog = true }
-                        .padding(VaultSpacing.Md),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Upload,
-                        contentDescription = null,
-                        tint = VaultColors.Secondary,
-                    )
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Export encrypted backup", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "Saves a .vaultbackup protected with its own passphrase",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = VaultColors.TextSecondary,
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = VaultColors.TextSecondary,
-                    )
-                }
-
-                HorizontalDivider(color = VaultColors.OutlineVariant)
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = !uiState.isBusy) { showRestoreDialog = true }
-                        .padding(VaultSpacing.Md),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Download,
-                        contentDescription = null,
-                        tint = VaultColors.Primary,
-                    )
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Restore from backup", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "Replaces the current vault after full verification",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = VaultColors.TextSecondary,
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = VaultColors.TextSecondary,
-                    )
-                }
-
-                if (uiState.backupStatus != null) {
-                    HorizontalDivider(color = VaultColors.OutlineVariant)
-                    Text(
-                        text = uiState.backupStatus!!,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (uiState.backupStatus!!.startsWith("Export failed") ||
-                            uiState.backupStatus!!.startsWith("Restore failed")
-                        ) {
-                            VaultColors.Error
-                        } else {
-                            VaultColors.Verified
-                        },
-                        modifier = Modifier.padding(VaultSpacing.Md),
-                    )
-                }
-            }
-
-            SectionHeader("Security Audit")
-            SettingsCard {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = VaultSpacing.Md, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Security,
-                        contentDescription = null,
-                        tint = VaultColors.Verified,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Live runtime & manifest checks",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = VaultColors.Verified,
-                    )
-                }
-                auditChecks.forEach { check ->
-                    HorizontalDivider(color = VaultColors.OutlineVariant)
+                // 4. Security Audit
+                SectionHeader("SECURITY AUDIT")
+                SettingsGlassCard {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = VaultSpacing.Md, vertical = 12.dp),
-                        verticalAlignment = Alignment.Top,
+                            .padding(horizontal = VaultSpacing.Md, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = if (check.passed) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
-                            contentDescription = if (check.passed) "Passed" else "Warning",
-                            tint = if (check.passed) VaultColors.Verified else VaultColors.Error,
-                            modifier = Modifier.size(18.dp),
+                        SettingsIconBadge(
+                            icon = Icons.Rounded.Security,
+                            tint = if (allAuditPassed) VaultColors.Verified else VaultColors.Error,
                         )
                         Spacer(modifier = Modifier.width(12.dp))
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = check.title,
-                                style = MaterialTheme.typography.bodyMedium,
+                                text = "Live manifest & runtime audit",
+                                style = MaterialTheme.typography.titleSmall,
                                 color = VaultColors.TextPrimary,
                             )
                             Text(
-                                text = check.detail,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = VaultColors.TextSecondary,
+                                text = "${auditChecks.count { it.passed }}/${auditChecks.size} checks verified",
+                                style = VaultTextStyles.MonoAudit,
+                                color = VaultColors.TextTertiary,
+                            )
+                        }
+                        GlassStatusPill(
+                            label = if (allAuditPassed) "VERIFIED" else "ALERT",
+                            dotColor = if (allAuditPassed) VaultColors.Verified else VaultColors.Error,
+                        )
+                    }
+
+                    auditChecks.forEach { check ->
+                        GlassHairlineDivider()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = VaultSpacing.Md, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = check.title,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = VaultColors.TextPrimary,
+                                )
+                                Text(
+                                    text = check.detail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = VaultColors.TextTertiary,
+                                )
+                            }
+                            GlassStatusPill(
+                                label = check.badge,
+                                dotColor = if (check.passed) VaultColors.Verified else VaultColors.Error,
                             )
                         }
                     }
                 }
-            }
 
-            Text(
-                text = "Album Vault v${BuildConfig.VERSION_NAME} • Zero network permissions • Local storage only",
-                style = MaterialTheme.typography.bodySmall,
-                color = VaultColors.TextSecondary,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = VaultSpacing.Sm),
-            )
-            Spacer(modifier = Modifier.height(VaultSpacing.Md))
+                Text(
+                    text = "Album Vault v${BuildConfig.VERSION_NAME} · Zero network · Local encrypted storage",
+                    style = VaultTextStyles.MonoAudit,
+                    color = VaultColors.TextTertiary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+            }
         }
     }
 
@@ -464,31 +487,338 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SectionHeader(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.titleSmall,
-        color = VaultColors.Primary,
-        modifier = Modifier.padding(start = 4.dp, top = 4.dp),
-    )
-}
+private fun StorageBreakdownSection(
+    photoBytes: Long,
+    videoBytes: Long,
+    freeBytes: Long,
+) {
+    val encryptedBytes = photoBytes + videoBytes
+    val totalCapacity = (encryptedBytes + freeBytes).coerceAtLeast(1L)
+    val photoFrac = (photoBytes.toDouble() / totalCapacity.toDouble()).toFloat().coerceIn(0f, 1f)
+    val videoFrac = (videoBytes.toDouble() / totalCapacity.toDouble()).toFloat().coerceIn(0f, 1f)
+    val freeFrac = (1f - photoFrac - videoFrac).coerceAtLeast(0f)
 
-@Composable
-private fun SettingsCard(content: @Composable () -> Unit) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = VaultColors.SurfaceContainer,
-        border = BorderStroke(1.dp, VaultColors.OutlineVariant),
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(VaultSpacing.Md),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Column {
-            content()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column {
+                Text(
+                    text = "ENCRYPTED FOOTPRINT",
+                    style = VaultTextStyles.GlassBadge,
+                    color = VaultColors.TextTertiary,
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = formatVaultBytes(encryptedBytes),
+                    style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
+                    color = VaultColors.TextPrimary,
+                )
+            }
+            Text(
+                text = "${formatVaultBytes(freeBytes)} free",
+                style = VaultTextStyles.MonoAudit,
+                color = VaultColors.TextSecondary,
+            )
+        }
+
+        // Segmented monochrome storage bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(VaultColors.GlassFillElevated)
+                .border(0.5.dp, VaultColors.GlassBorderDim, RoundedCornerShape(999.dp)),
+        ) {
+            if (photoFrac > 0.002f) {
+                Box(
+                    modifier = Modifier
+                        .weight(photoFrac)
+                        .fillMaxHeight()
+                        .background(VaultColors.Primary),
+                )
+            }
+            if (videoFrac > 0.002f) {
+                Box(
+                    modifier = Modifier
+                        .weight(videoFrac)
+                        .fillMaxHeight()
+                        .background(VaultColors.Secondary.copy(alpha = 0.6f)),
+                )
+            }
+            if (freeFrac > 0.002f) {
+                Box(
+                    modifier = Modifier
+                        .weight(freeFrac)
+                        .fillMaxHeight()
+                        .background(Color.Transparent),
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            StorageLegendItem(
+                dotColor = VaultColors.Primary,
+                label = "PHOTOS",
+                value = formatVaultBytes(photoBytes),
+                modifier = Modifier.weight(1f),
+            )
+            StorageLegendItem(
+                dotColor = VaultColors.Secondary.copy(alpha = 0.6f),
+                label = "VIDEOS",
+                value = formatVaultBytes(videoBytes),
+                modifier = Modifier.weight(1f),
+            )
+            StorageLegendItem(
+                dotColor = VaultColors.GlassBorderBright,
+                label = "FREE",
+                value = formatVaultBytes(freeBytes),
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 }
 
+@Composable
+private fun StorageLegendItem(
+    dotColor: Color,
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = VaultTextStyles.GlassBadge,
+                color = VaultColors.TextTertiary,
+                maxLines = 1,
+            )
+        }
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = value,
+            style = VaultTextStyles.TabularMeta.copy(fontWeight = FontWeight.SemiBold),
+            color = VaultColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun IntegrityCheckSection(
+    report: VaultIntegrityReport?,
+    isBusy: Boolean,
+    onVerify: () -> Unit,
+    onCleanOrphans: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(VaultSpacing.Md),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        GlassSecondaryButton(
+            text = "Verify Vault Integrity",
+            onClick = onVerify,
+            enabled = !isBusy,
+            modifier = Modifier.fillMaxWidth(),
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.VerifiedUser,
+                    contentDescription = null,
+                    modifier = Modifier.size(17.dp),
+                )
+            },
+        )
+
+        if (report != null) {
+            val statusColor = when {
+                !report.isHealthy -> VaultColors.Error
+                report.orphanCount > 0 -> VaultColors.Warning
+                else -> VaultColors.Verified
+            }
+            val summaryText = when {
+                report.isHealthy && report.orphanCount == 0 ->
+                    "Healthy · ${report.validItems}/${report.totalItems} verified"
+                !report.isHealthy -> {
+                    val parts = buildList {
+                        if (report.missingBlobIds.isNotEmpty()) add("${report.missingBlobIds.size} missing")
+                        if (report.corruptBlobIds.isNotEmpty()) add("${report.corruptBlobIds.size} corrupt")
+                        if (report.missingThumbIds.isNotEmpty()) add("${report.missingThumbIds.size} thumbs")
+                    }
+                    "Issues · ${parts.joinToString(" · ")}"
+                }
+                else ->
+                    "Healthy · ${report.validItems}/${report.totalItems} verified · ${report.orphanCount} orphan${if (report.orphanCount == 1) "" else "s"}"
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlass(
+                        shape = RoundedCornerShape(14.dp),
+                        fillColor = VaultColors.GlassFill,
+                        borderWidth = 0.8.dp,
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(statusColor),
+                )
+                Text(
+                    text = summaryText,
+                    style = VaultTextStyles.TabularMeta,
+                    color = statusColor,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            if (report.orphanCount > 0) {
+                GlassSecondaryButton(
+                    text = "Clean ${report.orphanCount} Orphan${if (report.orphanCount == 1) "" else "s"}",
+                    onClick = onCleanOrphans,
+                    enabled = !isBusy,
+                    contentColor = VaultColors.Warning,
+                    modifier = Modifier.fillMaxWidth(),
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.CleaningServices,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String) {
+    Text(
+        text = title,
+        style = VaultTextStyles.GlassBadge,
+        color = VaultColors.TextTertiary,
+        modifier = Modifier.padding(start = 6.dp, top = 4.dp),
+    )
+}
+
+@Composable
+private fun SettingsGlassCard(
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    GlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun GlassHairlineDivider() {
+    HorizontalDivider(
+        color = VaultColors.GlassBorderDim,
+        thickness = 0.8.dp,
+        modifier = Modifier.padding(horizontal = VaultSpacing.Md),
+    )
+}
+
+@Composable
+private fun SettingsIconBadge(
+    icon: ImageVector,
+    tint: Color,
+) {
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .liquidGlass(
+                shape = RoundedCornerShape(11.dp),
+                fillColor = VaultColors.GlassFillElevated,
+                borderWidth = 0.7.dp,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+@Composable
+private fun SettingsActionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = VaultSpacing.Md, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SettingsIconBadge(
+            icon = icon,
+            tint = if (enabled) VaultColors.TextPrimary else VaultColors.TextTertiary,
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = if (enabled) VaultColors.TextPrimary else VaultColors.TextTertiary,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = VaultColors.TextSecondary,
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = VaultColors.TextTertiary,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
 private fun buildSecurityAuditChecks(
-    context: android.content.Context,
+    context: Context,
     isFlagSecureActive: Boolean,
 ): List<SecurityAuditCheck> {
     val pkgInfo = runCatching {
@@ -509,32 +839,48 @@ private fun buildSecurityAuditChecks(
     val requested = pkgInfo?.requestedPermissions?.toSet().orEmpty()
     val hasInternet = "android.permission.INTERNET" in requested
     val hasNetworkState = "android.permission.ACCESS_NETWORK_STATE" in requested
+    val hasAdId = requested.any {
+        it == "com.google.android.gms.permission.AD_ID" ||
+            it == "android.permission.AD_ID" ||
+            it.endsWith(".AD_ID")
+    }
     val allowBackupDisabled = (context.applicationInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP) == 0
 
     return listOf(
         SecurityAuditCheck(
-            title = if (!hasInternet) "INTERNET permission absent" else "INTERNET permission detected",
-            detail = "App cannot open network sockets or upload media",
+            badge = "NO INTERNET",
+            title = if (!hasInternet) "INTERNET absent" else "INTERNET detected",
+            detail = "Cannot open sockets or upload media",
             passed = !hasInternet,
         ),
         SecurityAuditCheck(
-            title = if (!hasNetworkState) "ACCESS_NETWORK_STATE absent" else "ACCESS_NETWORK_STATE detected",
-            detail = "Transitive network-state permission stripped from manifest",
+            badge = "NO NETWORK",
+            title = if (!hasNetworkState) "ACCESS_NETWORK_STATE absent" else "Network state detected",
+            detail = "Transitive network-state permission stripped",
             passed = !hasNetworkState,
         ),
         SecurityAuditCheck(
-            title = if (allowBackupDisabled) "allowBackup=false" else "allowBackup enabled",
-            detail = "Android Auto Backup and cloud device transfers are blocked",
+            badge = "NO AD ID",
+            title = if (!hasAdId) "AD_ID absent" else "AD_ID detected",
+            detail = "Zero advertising or cross-app tracking IDs",
+            passed = !hasAdId,
+        ),
+        SecurityAuditCheck(
+            badge = "ALLOWBACKUP=FALSE",
+            title = if (allowBackupDisabled) "Cloud backup disabled" else "Cloud backup enabled",
+            detail = "Android Auto Backup and D2D transfers blocked",
             passed = allowBackupDisabled,
         ),
         SecurityAuditCheck(
-            title = if (isFlagSecureActive) "FLAG_SECURE active" else "FLAG_SECURE inactive",
-            detail = "Blocks screenshots, screen recording, and Recents previews",
+            badge = "FLAG_SECURE",
+            title = if (isFlagSecureActive) "Screen capture blocked" else "Screen capture allowed",
+            detail = "Blocks screenshots, recording, and Recents previews",
             passed = isFlagSecureActive,
         ),
         SecurityAuditCheck(
-            title = "AES-256-GCM + 64KB chunked streaming",
-            detail = "Authenticated encryption for index, thumbnails, photos & video playback",
+            badge = "AES-256-GCM + 64KB",
+            title = "Authenticated chunked encryption",
+            detail = "Index, thumbnails, photos & streaming video",
             passed = true,
         ),
     )

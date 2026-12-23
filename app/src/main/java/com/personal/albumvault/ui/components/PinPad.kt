@@ -1,11 +1,16 @@
 package com.personal.albumvault.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,32 +23,38 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.personal.albumvault.ui.theme.VaultColors
+import com.personal.albumvault.ui.theme.VaultTextStyles
 
 const val MIN_PIN_LENGTH = 4
 const val MAX_PIN_LENGTH = 12
@@ -54,34 +65,91 @@ fun PinDots(
     minVisibleSlots: Int = 6,
     isError: Boolean = false,
     modifier: Modifier = Modifier,
+    shakeTrigger: Int = 0,
 ) {
     val slotCount = maxOf(minVisibleSlots, enteredLength).coerceAtMost(MAX_PIN_LENGTH)
     val filledColor by animateColorAsState(
         targetValue = if (isError) VaultColors.Error else VaultColors.Primary,
+        animationSpec = tween(160),
         label = "pinDotColor",
     )
+    val shakeOffset = remember { Animatable(0f) }
+    val shakeAmplitudePx = with(LocalDensity.current) { 16.dp.toPx() }
+
+    LaunchedEffect(isError, shakeTrigger) {
+        if (isError) {
+            shakeOffset.snapTo(shakeAmplitudePx)
+            shakeOffset.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = 0.22f,
+                    stiffness = 1050f,
+                ),
+            )
+        }
+    }
+
     Row(
         modifier = modifier
-            .height(28.dp)
+            .height(32.dp)
+            .graphicsLayer {
+                translationX = shakeOffset.value
+            }
             .semantics {
                 contentDescription = "$enteredLength digits entered"
             },
-        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         repeat(slotCount) { index ->
             val filled = index < enteredLength
+            val dotScale by animateFloatAsState(
+                targetValue = if (filled) 1.0f else 0.82f,
+                animationSpec = spring(
+                    dampingRatio = 0.48f,
+                    stiffness = Spring.StiffnessMedium,
+                ),
+                label = "pinDotScale",
+            )
+            val glowAlpha by animateFloatAsState(
+                targetValue = if (filled) 0.42f else 0f,
+                animationSpec = tween(180),
+                label = "pinDotGlow",
+            )
+            val dotSize = if (slotCount > 8) 11.dp else 13.dp
+
             Box(
                 modifier = Modifier
-                    .size(if (slotCount > 8) 11.dp else 13.dp)
+                    .size(dotSize)
+                    .drawBehind {
+                        if (glowAlpha > 0f) {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        filledColor.copy(alpha = glowAlpha),
+                                        Color.Transparent,
+                                    ),
+                                    radius = size.maxDimension * 1.35f,
+                                ),
+                                radius = size.maxDimension * 1.35f,
+                            )
+                        }
+                    }
+                    .graphicsLayer {
+                        scaleX = dotScale
+                        scaleY = dotScale
+                    }
                     .clip(CircleShape)
-                    .background(if (filled) filledColor else Color.Transparent)
+                    .background(
+                        if (filled) filledColor else VaultColors.GlassFill,
+                        CircleShape,
+                    )
                     .border(
-                        width = 1.5.dp,
+                        width = if (filled) 0.8.dp else 1.1.dp,
                         color = when {
                             isError -> VaultColors.Error
-                            filled -> filledColor
-                            else -> VaultColors.Outline
+                            filled -> Color.White.copy(alpha = 0.9f)
+                            else -> VaultColors.GlassBorderBright.copy(alpha = 0.55f)
                         },
                         shape = CircleShape,
                     ),
@@ -106,8 +174,8 @@ fun PinPad(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .widthIn(max = 312.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .widthIn(max = 288.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         val rows = listOf(
@@ -134,7 +202,7 @@ fun PinPad(
             }
         }
 
-        // Bottom row: Biometric (or Backspace) | 0 | Submit (or Backspace)
+        // Bottom row: Biometric (or Backspace) | 0 | Submit
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -145,8 +213,10 @@ fun PinPad(
                     ActionKey(
                         enabled = enabled,
                         contentDescription = "Unlock with fingerprint",
-                        containerColor = VaultColors.PrimaryContainer.copy(alpha = 0.6f),
+                        fillColor = VaultColors.GlassFillElevated,
+                        pressedFillColor = VaultColors.GlassFillPressed,
                         contentColor = VaultColors.Primary,
+                        borderBrush = glassBorderBrush(),
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             onBiometricClick()
@@ -163,8 +233,14 @@ fun PinPad(
                     ActionKey(
                         enabled = enabled,
                         contentDescription = "Backspace",
-                        containerColor = Color.Transparent,
+                        fillColor = VaultColors.GlassFill.copy(alpha = 0.05f),
+                        pressedFillColor = VaultColors.GlassFillActive,
                         contentColor = VaultColors.TextSecondary,
+                        borderBrush = glassBorderBrush(
+                            bright = VaultColors.GlassBorderMid,
+                            mid = VaultColors.GlassBorderDim,
+                            dim = Color.Transparent,
+                        ),
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onBackspace()
@@ -173,7 +249,7 @@ fun PinPad(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.Backspace,
                             contentDescription = null,
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(22.dp),
                         )
                     }
                 }
@@ -191,18 +267,26 @@ fun PinPad(
                 },
             )
 
+            val canSubmit = enabled && submitEnabled
             ActionKey(
-                enabled = enabled && submitEnabled,
+                enabled = canSubmit,
                 contentDescription = "Confirm PIN",
-                containerColor = if (enabled && submitEnabled) {
-                    VaultColors.Primary
+                fillColor = if (canSubmit) VaultColors.Primary else VaultColors.GlassFill,
+                pressedFillColor = if (canSubmit) Color(0xFFE4E4E7) else VaultColors.GlassFill,
+                sheenTopColor = if (canSubmit) Color.White.copy(alpha = 0.35f) else VaultColors.GlassSheenTop,
+                contentColor = if (canSubmit) VaultColors.OnPrimary else VaultColors.TextTertiary.copy(alpha = 0.5f),
+                borderBrush = if (canSubmit) {
+                    glassBorderBrush(
+                        bright = Color.White,
+                        mid = Color.White.copy(alpha = 0.7f),
+                        dim = Color.White.copy(alpha = 0.45f),
+                    )
                 } else {
-                    VaultColors.SurfaceContainerHigh
-                },
-                contentColor = if (enabled && submitEnabled) {
-                    VaultColors.OnPrimary
-                } else {
-                    VaultColors.TextSecondary.copy(alpha = 0.45f)
+                    glassBorderBrush(
+                        bright = VaultColors.GlassBorderMid,
+                        mid = VaultColors.GlassBorderDim,
+                        dim = VaultColors.GlassBorderDim,
+                    )
                 },
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -212,43 +296,19 @@ fun PinPad(
                 Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = null,
-                    modifier = Modifier.size(28.dp),
+                    modifier = Modifier.size(26.dp),
                 )
             }
         }
+
         if (showBiometric && showBackspace) {
-            Spacer(modifier = Modifier.height(2.dp))
-            Surface(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable(
-                        enabled = enabled,
-                        role = Role.Button,
-                        onClick = onBiometricClick,
-                    ),
-                color = VaultColors.SurfaceContainer,
-                shape = CircleShape,
-                border = BorderStroke(1.dp, VaultColors.OutlineVariant),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Fingerprint,
-                        contentDescription = "Unlock with fingerprint",
-                        tint = VaultColors.Primary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Use fingerprint",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = VaultColors.TextPrimary,
-                    )
-                }
-            }
+            BiometricPillButton(
+                enabled = enabled,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onBiometricClick()
+                },
+            )
         }
     }
 }
@@ -260,30 +320,51 @@ private fun DigitKey(
     onClick: () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    Surface(
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
+        label = "digitKeyScale",
+    )
+    val fillColor by animateColorAsState(
+        targetValue = if (pressed && enabled) VaultColors.GlassFillPressed else VaultColors.GlassFillElevated,
+        animationSpec = tween(90),
+        label = "digitKeyFill",
+    )
+
+    Box(
         modifier = Modifier
             .size(72.dp)
-            .alpha(if (enabled) 1f else 0.45f)
-            .clip(CircleShape)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                alpha = if (enabled) 1f else 0.4f
+            }
+            .liquidGlass(
+                shape = CircleShape,
+                fillColor = fillColor,
+                sheenTopColor = if (pressed && enabled) Color.White.copy(alpha = 0.28f) else VaultColors.GlassSheenTop,
+                borderWidth = 0.9.dp,
+            )
             .clickable(
                 enabled = enabled,
                 role = Role.Button,
                 interactionSource = interactionSource,
-                indication = ripple(bounded = true),
+                indication = null,
                 onClick = onClick,
             ),
-        shape = CircleShape,
-        color = VaultColors.SurfaceContainer,
-        border = BorderStroke(1.dp, VaultColors.OutlineVariant),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = digit.toString(),
-                fontSize = 26.sp,
-                fontWeight = FontWeight.Medium,
-                color = VaultColors.TextPrimary,
-            )
-        }
+        Text(
+            text = digit.toString(),
+            style = TextStyle(
+                fontSize = 27.sp,
+                lineHeight = 32.sp,
+                fontWeight = FontWeight.Normal,
+                fontFeatureSettings = "tnum",
+                color = if (pressed && enabled) Color.White else VaultColors.TextPrimary,
+            ),
+        )
     }
 }
 
@@ -291,32 +372,106 @@ private fun DigitKey(
 private fun ActionKey(
     enabled: Boolean,
     contentDescription: String,
-    containerColor: Color,
+    fillColor: Color,
+    pressedFillColor: Color,
     contentColor: Color,
+    borderBrush: Brush,
+    sheenTopColor: Color = VaultColors.GlassSheenTop,
     onClick: () -> Unit,
     content: @Composable () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    Surface(
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
+        label = "actionKeyScale",
+    )
+    val animatedFill by animateColorAsState(
+        targetValue = if (pressed && enabled) pressedFillColor else fillColor,
+        animationSpec = tween(90),
+        label = "actionKeyFill",
+    )
+
+    Box(
         modifier = Modifier
             .size(72.dp)
-            .alpha(if (enabled) 1f else 0.5f)
-            .clip(CircleShape)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                alpha = if (enabled) 1f else 0.5f
+            }
+            .liquidGlass(
+                shape = CircleShape,
+                fillColor = animatedFill,
+                sheenTopColor = if (pressed && enabled) Color.White.copy(alpha = 0.28f) else sheenTopColor,
+                borderWidth = 0.9.dp,
+                borderBrush = borderBrush,
+            )
             .semantics { this.contentDescription = contentDescription }
             .clickable(
                 enabled = enabled,
                 role = Role.Button,
                 interactionSource = interactionSource,
-                indication = ripple(bounded = true),
+                indication = null,
                 onClick = onClick,
             ),
-        shape = CircleShape,
-        color = containerColor,
-        contentColor = contentColor,
+        contentAlignment = Alignment.Center,
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        CompositionLocalProvider(LocalContentColor provides contentColor) {
             content()
         }
+    }
+}
+
+@Composable
+private fun BiometricPillButton(
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.95f else 1f,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
+        label = "bioPillScale",
+    )
+
+    Row(
+        modifier = Modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                alpha = if (enabled) 1f else 0.4f
+            }
+            .liquidGlass(
+                shape = RoundedCornerShape(999.dp),
+                fillColor = if (pressed && enabled) VaultColors.GlassFillPressed else VaultColors.GlassFillElevated,
+                borderWidth = 0.85.dp,
+            )
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Fingerprint,
+            contentDescription = "Unlock with fingerprint",
+            tint = VaultColors.Primary,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = "Use fingerprint",
+            style = VaultTextStyles.TabularMeta.copy(fontWeight = FontWeight.Medium),
+            color = VaultColors.TextPrimary,
+        )
     }
 }
 

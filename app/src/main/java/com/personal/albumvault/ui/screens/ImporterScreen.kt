@@ -16,36 +16,53 @@ import android.util.Size
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Folder
@@ -55,30 +72,16 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
-import androidx.compose.material3.TabRowDefaults
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -92,13 +95,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -107,14 +116,27 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.personal.albumvault.core.model.MediaType
 import com.personal.albumvault.core.model.PendingDeleteEntry
+import com.personal.albumvault.core.model.VaultAlbum
 import com.personal.albumvault.media.DeviceAlbum
 import com.personal.albumvault.media.DeviceMediaItem
 import com.personal.albumvault.media.ImportBatchPlanner
 import com.personal.albumvault.media.MediaImporter
 import com.personal.albumvault.ui.VaultViewModel
 import com.personal.albumvault.ui.components.AlbumNameDialog
+import com.personal.albumvault.ui.components.AmbientGlassBackdrop
+import com.personal.albumvault.ui.components.GlassCard
+import com.personal.albumvault.ui.components.GlassIconButton
+import com.personal.albumvault.ui.components.GlassSecondaryButton
+import com.personal.albumvault.ui.components.GlassSegmentedControl
+import com.personal.albumvault.ui.components.GlassStatusPill
+import com.personal.albumvault.ui.components.VercelPrimaryButton
+import com.personal.albumvault.ui.components.formatDurationBadge
+import com.personal.albumvault.ui.components.formatVaultBytes
+import com.personal.albumvault.ui.components.glassBorderBrush
+import com.personal.albumvault.ui.components.liquidGlass
 import com.personal.albumvault.ui.theme.VaultColors
 import com.personal.albumvault.ui.theme.VaultSpacing
+import com.personal.albumvault.ui.theme.VaultTextStyles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -144,7 +166,6 @@ private data class BatchSummaryState(
     val remainingItems: List<DeviceMediaItem>,
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ImporterScreen(
     targetAlbumId: String?,
@@ -440,319 +461,421 @@ fun ImporterScreen(
     }
 
     val showCloudTipBanner = uiState.header?.seenCloudTip == false
+    val scopeItems = when {
+        activeAlbum != null -> activeAlbum.items
+        selectedTab == 1 -> mediaItems
+        else -> emptyList()
+    }
+    val scopeUris = remember(scopeItems) { scopeItems.map { it.contentUri.toString() }.toSet() }
+    val allScopeSelected = scopeUris.isNotEmpty() && scopeUris.all { it in selectedUris }
+    val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val listBottomPadding = if (accessLevel != MediaAccessLevel.NONE) {
+        navBottomPadding + 168.dp
+    } else {
+        navBottomPadding + 24.dp
+    }
 
-    Scaffold(
-        containerColor = VaultColors.Background,
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = VaultColors.Background,
-                    titleContentColor = VaultColors.TextPrimary,
-                    actionIconContentColor = VaultColors.TextSecondary,
-                ),
-                navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            if (activeDeviceBucketId != null) {
-                                activeDeviceBucketId = null
-                            } else {
-                                onBack()
-                            }
-                        },
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                title = {
-                    Column {
-                        Text(
-                            text = activeAlbum?.name ?: "Hide from device",
-                            style = MaterialTheme.typography.titleLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+    AmbientGlassBackdrop {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Crisp frosted top header
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.88f),
+                                    Color.Black.copy(alpha = 0.56f),
+                                    Color.Transparent,
+                                ),
+                            ),
                         )
-                        if (activeAlbum != null) {
-                            Text(
-                                text = if (activeAlbum.items.size == 1) "1 item" else "${activeAlbum.items.size} items",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = VaultColors.TextSecondary,
-                            )
-                        }
-                    }
-                },
-                actions = {
-                    val scopeItems = when {
-                        activeAlbum != null -> activeAlbum.items
-                        selectedTab == 1 -> mediaItems
-                        else -> emptyList()
-                    }
-                    if (accessLevel != MediaAccessLevel.NONE && scopeItems.isNotEmpty()) {
-                        val scopeUris = scopeItems.map { it.contentUri.toString() }.toSet()
-                        val allSelected = scopeUris.isNotEmpty() && scopeUris.all { it in selectedUris }
-                        IconButton(
+                        .statusBarsPadding()
+                        .padding(horizontal = VaultSpacing.Md, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        GlassIconButton(
                             onClick = {
-                                selectedUris = if (allSelected) {
-                                    selectedUris - scopeUris
+                                if (activeDeviceBucketId != null) {
+                                    activeDeviceBucketId = null
                                 } else {
-                                    selectedUris + scopeUris
+                                    onBack()
                                 }
                             },
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.SelectAll,
-                                contentDescription = if (allSelected) "Deselect all" else "Select all",
-                                tint = if (allSelected) VaultColors.Primary else VaultColors.TextSecondary,
-                            )
-                        }
-                    }
-                },
-            )
-        },
-        bottomBar = {
-            if (accessLevel != MediaAccessLevel.NONE) {
-                Surface(
-                    color = VaultColors.SurfaceContainer,
-                    tonalElevation = 0.dp,
-                    border = BorderStroke(1.dp, VaultColors.OutlineVariant),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = VaultSpacing.Md, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(VaultColors.SurfaceContainerHigh)
-                                .clickable { showTargetAlbumDialog = true }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Folder,
-                                contentDescription = null,
-                                tint = VaultColors.Primary,
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back",
                                 modifier = Modifier.size(20.dp),
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Save to vault album",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = VaultColors.TextSecondary,
-                                )
-                                Text(
-                                    text = targetAlbum?.name ?: "Create an album",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = VaultColors.TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = "Choose vault album",
-                                tint = VaultColors.TextSecondary,
                             )
                         }
 
-                        Button(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp),
-                            enabled = selectedItems.isNotEmpty() && !isImporting,
-                            onClick = { planAndStartImport(selectedItems) },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Lock,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            val label = if (selectedItems.isEmpty()) {
-                                "Select photos or videos"
-                            } else {
-                                "Hide ${selectedItems.size} ${if (selectedItems.size == 1) "item" else "items"} (${formatFileSize(selectedTotalBytes)})"
-                            }
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = label,
+                                text = activeAlbum?.name ?: "Hide from device",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = VaultColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = when {
+                                    activeAlbum != null -> {
+                                        val count = activeAlbum.items.size
+                                        if (count == 1) "1 item on device" else "$count items on device"
+                                    }
+                                    accessLevel == MediaAccessLevel.NONE -> "Media access required"
+                                    isScanning && mediaItems.isEmpty() -> "Scanning device library…"
+                                    else -> {
+                                        val count = mediaItems.size
+                                        if (count == 1) "1 item available" else "$count items available"
+                                    }
+                                },
+                                style = VaultTextStyles.TabularMeta,
+                                color = VaultColors.TextTertiary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+
+                        if (selectedItems.isNotEmpty()) {
+                            GlassStatusPill(
+                                label = "${selectedItems.size} SEL",
+                                dotColor = VaultColors.Primary,
+                                textColor = VaultColors.TextPrimary,
+                            )
+                        }
+
+                        if (accessLevel != MediaAccessLevel.NONE && scopeItems.isNotEmpty()) {
+                            GlassIconButton(
+                                fillColor = if (allScopeSelected) VaultColors.Primary else VaultColors.GlassFillElevated,
+                                contentColor = if (allScopeSelected) VaultColors.OnPrimary else VaultColors.TextPrimary,
+                                onClick = {
+                                    selectedUris = if (allScopeSelected) {
+                                        selectedUris - scopeUris
+                                    } else {
+                                        selectedUris + scopeUris
+                                    }
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SelectAll,
+                                    contentDescription = if (allScopeSelected) "Deselect all" else "Select all",
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(visible = accessLevel != MediaAccessLevel.NONE && activeAlbum == null) {
+                        GlassSegmentedControl(
+                            options = listOf("Device Albums", "All Media"),
+                            selectedIndex = selectedTab,
+                            onSelected = { selectedTab = it },
+                        )
                     }
                 }
-            }
-        },
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-        ) {
-            if (showCloudTipBanner) {
-                CloudBackupTipCard(
-                    onDismiss = { viewModel.markCloudTipSeen() },
-                    modifier = Modifier.padding(horizontal = VaultSpacing.Md, vertical = VaultSpacing.Sm),
-                )
-            }
 
-            if (accessLevel == MediaAccessLevel.NONE) {
-                PermissionRequiredContent(
-                    onRequestPermission = ::requestMediaPermissions,
-                    onOpenSettings = ::openAppSettings,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                )
-            } else {
-                if (accessLevel == MediaAccessLevel.PARTIAL) {
-                    PartialAccessBanner(
-                        onAdjustAccess = ::requestMediaPermissions,
-                        onOpenSettings = ::openAppSettings,
-                        modifier = Modifier.padding(horizontal = VaultSpacing.Md, vertical = VaultSpacing.Sm),
+                AnimatedVisibility(visible = showCloudTipBanner) {
+                    CloudBackupTipCard(
+                        onDismiss = { viewModel.markCloudTipSeen() },
+                        modifier = Modifier.padding(horizontal = VaultSpacing.Md, vertical = 6.dp),
                     )
                 }
 
-                if (activeAlbum == null) {
-                    TabRow(
-                        selectedTabIndex = selectedTab,
-                        containerColor = VaultColors.Background,
-                        contentColor = VaultColors.Primary,
-                        indicator = { tabPositions ->
-                            if (selectedTab < tabPositions.size) {
-                                TabRowDefaults.SecondaryIndicator(
-                                    modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
-                                    color = VaultColors.Primary,
-                                )
-                            }
-                        },
-                        divider = { HorizontalDivider(color = VaultColors.OutlineVariant) },
-                    ) {
-                        Tab(
-                            selected = selectedTab == 0,
-                            onClick = { selectedTab = 0 },
-                            text = { Text("Device Albums") },
-                        )
-                        Tab(
-                            selected = selectedTab == 1,
-                            onClick = { selectedTab = 1 },
-                            text = { Text("All Media") },
+                if (accessLevel == MediaAccessLevel.NONE) {
+                    PermissionRequiredContent(
+                        onRequestPermission = ::requestMediaPermissions,
+                        onOpenSettings = ::openAppSettings,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .navigationBarsPadding(),
+                    )
+                } else {
+                    AnimatedVisibility(visible = accessLevel == MediaAccessLevel.PARTIAL) {
+                        PartialAccessBanner(
+                            onAdjustAccess = ::requestMediaPermissions,
+                            onOpenSettings = ::openAppSettings,
+                            modifier = Modifier.padding(horizontal = VaultSpacing.Md, vertical = 6.dp),
                         )
                     }
-                }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                ) {
-                    when {
-                        isScanning && mediaItems.isEmpty() -> {
-                            Column(
-                                modifier = Modifier.align(Alignment.Center),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                CircularProgressIndicator(color = VaultColors.Primary)
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Text(
-                                    text = "Scanning device media…",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = VaultColors.TextSecondary,
-                                )
-                            }
-                        }
-
-                        mediaItems.isEmpty() -> {
-                            Column(
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .padding(VaultSpacing.Lg),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PhotoLibrary,
-                                    contentDescription = null,
-                                    tint = VaultColors.TextSecondary.copy(alpha = 0.6f),
-                                    modifier = Modifier.size(48.dp),
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Text(
-                                    text = "No accessible photos or videos found",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = VaultColors.TextPrimary,
-                                    textAlign = TextAlign.Center,
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = if (accessLevel == MediaAccessLevel.PARTIAL) {
-                                        "Grant full photo & video access to browse all device albums."
-                                    } else {
-                                        "Photos and videos saved on your device will appear here."
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = VaultColors.TextSecondary,
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
-                        }
-
-                        activeAlbum != null -> {
-                            DeviceMediaGrid(
-                                items = activeAlbum.items,
-                                selectedUris = selectedUris,
-                                cache = deviceThumbCache,
-                                onToggleItem = { item ->
-                                    val key = item.contentUri.toString()
-                                    selectedUris = if (key in selectedUris) {
-                                        selectedUris - key
-                                    } else {
-                                        selectedUris + key
-                                    }
-                                },
-                            )
-                        }
-
-                        selectedTab == 0 -> {
-                            LazyVerticalGrid(
-                                columns = GridCells.Fixed(2),
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(VaultSpacing.Md),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                items(deviceAlbums, key = { it.bucketId }) { album ->
-                                    val selectedCount = album.items.count {
-                                        it.contentUri.toString() in selectedUris
-                                    }
-                                    DeviceAlbumCard(
-                                        album = album,
-                                        selectedCount = selectedCount,
-                                        cache = deviceThumbCache,
-                                        onClick = { activeDeviceBucketId = album.bucketId },
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                    ) {
+                        when {
+                            isScanning && mediaItems.isEmpty() -> {
+                                Column(
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .padding(bottom = 120.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = VaultColors.Primary,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(28.dp),
+                                    )
+                                    Spacer(modifier = Modifier.height(14.dp))
+                                    Text(
+                                        text = "Scanning device media…",
+                                        style = VaultTextStyles.TabularMeta,
+                                        color = VaultColors.TextSecondary,
                                     )
                                 }
                             }
-                        }
 
-                        else -> {
-                            DeviceMediaGrid(
-                                items = mediaItems,
-                                selectedUris = selectedUris,
-                                cache = deviceThumbCache,
-                                onToggleItem = { item ->
-                                    val key = item.contentUri.toString()
-                                    selectedUris = if (key in selectedUris) {
-                                        selectedUris - key
-                                    } else {
-                                        selectedUris + key
+                            mediaItems.isEmpty() -> {
+                                Column(
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .padding(horizontal = VaultSpacing.Lg)
+                                        .padding(bottom = 120.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(64.dp)
+                                            .liquidGlass(
+                                                shape = CircleShape,
+                                                fillColor = VaultColors.GlassFillElevated,
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PhotoLibrary,
+                                            contentDescription = null,
+                                            tint = VaultColors.TextSecondary,
+                                            modifier = Modifier.size(28.dp),
+                                        )
                                     }
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Text(
+                                        text = "No accessible media found",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = VaultColors.TextPrimary,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = if (accessLevel == MediaAccessLevel.PARTIAL) {
+                                            "Grant full photo and video access to browse every device album."
+                                        } else {
+                                            "Photos and videos saved on your device will appear here."
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = VaultColors.TextSecondary,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
+                            }
+
+                            else -> {
+                                val viewKey = when {
+                                    activeAlbum != null -> "bucket:${activeAlbum.bucketId}"
+                                    selectedTab == 0 -> "albums"
+                                    else -> "all"
+                                }
+                                AnimatedContent(
+                                    targetState = viewKey,
+                                    transitionSpec = {
+                                        fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                                    },
+                                    label = "importerViewMode",
+                                ) { state ->
+                                    when {
+                                        activeAlbum != null && state.startsWith("bucket:") -> {
+                                            DeviceMediaGrid(
+                                                items = activeAlbum.items,
+                                                selectedUris = selectedUris,
+                                                cache = deviceThumbCache,
+                                                bottomPadding = listBottomPadding,
+                                                onToggleItem = { item ->
+                                                    val key = item.contentUri.toString()
+                                                    selectedUris = if (key in selectedUris) {
+                                                        selectedUris - key
+                                                    } else {
+                                                        selectedUris + key
+                                                    }
+                                                },
+                                            )
+                                        }
+
+                                        state == "albums" -> {
+                                            LazyVerticalGrid(
+                                                columns = GridCells.Fixed(2),
+                                                modifier = Modifier.fillMaxSize(),
+                                                contentPadding = PaddingValues(
+                                                    start = VaultSpacing.Md,
+                                                    end = VaultSpacing.Md,
+                                                    top = 10.dp,
+                                                    bottom = listBottomPadding,
+                                                ),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                            ) {
+                                                items(deviceAlbums, key = { it.bucketId }) { album ->
+                                                    val selectedCount = album.items.count {
+                                                        it.contentUri.toString() in selectedUris
+                                                    }
+                                                    DeviceAlbumCard(
+                                                        album = album,
+                                                        selectedCount = selectedCount,
+                                                        cache = deviceThumbCache,
+                                                        onClick = { activeDeviceBucketId = album.bucketId },
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        else -> {
+                                            DeviceMediaGrid(
+                                                items = mediaItems,
+                                                selectedUris = selectedUris,
+                                                cache = deviceThumbCache,
+                                                bottomPadding = listBottomPadding,
+                                                onToggleItem = { item ->
+                                                    val key = item.contentUri.toString()
+                                                    selectedUris = if (key in selectedUris) {
+                                                        selectedUris - key
+                                                    } else {
+                                                        selectedUris + key
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Floating Liquid Glass bottom import dock
+            if (accessLevel != MediaAccessLevel.NONE) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = VaultSpacing.Md, vertical = 12.dp)
+                        .liquidGlass(
+                            shape = RoundedCornerShape(28.dp),
+                            fillColor = VaultColors.GlassFillDark,
+                            sheenTopColor = Color.White.copy(alpha = 0.14f),
+                            borderWidth = 1.dp,
+                            borderBrush = glassBorderBrush(
+                                bright = Color.White.copy(alpha = 0.28f),
+                                mid = Color.White.copy(alpha = 0.12f),
+                                dim = Color.White.copy(alpha = 0.06f),
+                            ),
+                        )
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    // Target vault album pill
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .liquidGlass(
+                                shape = RoundedCornerShape(999.dp),
+                                fillColor = VaultColors.GlassFillElevated,
+                                sheenTopColor = Color.White.copy(alpha = 0.10f),
+                                borderWidth = 0.8.dp,
+                            )
+                            .clickable { showTargetAlbumDialog = true }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Folder,
+                            contentDescription = null,
+                            tint = VaultColors.Primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "Save to",
+                            style = VaultTextStyles.TabularMeta,
+                            color = VaultColors.TextTertiary,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = targetAlbum?.name ?: "Create album",
+                            style = VaultTextStyles.TabularMeta.copy(fontWeight = FontWeight.SemiBold),
+                            color = VaultColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Switch vault album",
+                            tint = VaultColors.TextSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+
+                    // Selection summary + crisp Vercel primary Hide CTA
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
+                            Text(
+                                text = when (selectedItems.size) {
+                                    0 -> "Nothing selected"
+                                    1 -> "1 item selected"
+                                    else -> "${selectedItems.size} items selected"
                                 },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (selectedItems.isEmpty()) VaultColors.TextSecondary else VaultColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (selectedItems.isEmpty()) {
+                                    "AES-256-GCM · Offline"
+                                } else {
+                                    "${formatVaultBytes(selectedTotalBytes)} total"
+                                },
+                                style = VaultTextStyles.MonoAudit,
+                                color = VaultColors.TextTertiary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
+
+                        Spacer(modifier = Modifier.width(12.dp))
+
+                        VercelPrimaryButton(
+                            text = if (selectedItems.isEmpty()) "Hide" else "Hide ${selectedItems.size}",
+                            enabled = selectedItems.isNotEmpty() && !isImporting,
+                            onClick = { planAndStartImport(selectedItems) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                        )
                     }
                 }
             }
@@ -767,10 +890,11 @@ fun ImporterScreen(
                 selectedTargetAlbumId = id
                 showTargetAlbumDialog = false
             },
-            onCreateNew = {
+            onCreateInline = { name ->
                 showTargetAlbumDialog = false
-                startImportAfterAlbumCreate = false
-                showNewAlbumDialog = true
+                viewModel.createAlbum(name) { created ->
+                    selectedTargetAlbumId = created.id
+                }
             },
             onDismiss = { showTargetAlbumDialog = false },
         )
@@ -799,78 +923,91 @@ fun ImporterScreen(
     }
 
     storageErrorText?.let { msg ->
-        AlertDialog(
-            onDismissRequest = { storageErrorText = null },
-            containerColor = VaultColors.SurfaceContainer,
-            icon = {
+        GlassDialogShell(onDismissRequest = { storageErrorText = null }) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 Icon(
                     imageVector = Icons.Rounded.WarningAmber,
                     contentDescription = null,
                     tint = VaultColors.Warning,
+                    modifier = Modifier.size(22.dp),
                 )
-            },
-            title = { Text("Not enough free space") },
-            text = {
                 Text(
-                    text = msg,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = VaultColors.TextSecondary,
+                    text = "Not enough free space",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = VaultColors.TextPrimary,
                 )
-            },
-            confirmButton = {
-                Button(onClick = { storageErrorText = null }) {
-                    Text("OK")
-                }
-            },
-        )
+            }
+            Text(
+                text = msg,
+                style = MaterialTheme.typography.bodyMedium,
+                color = VaultColors.TextSecondary,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                VercelPrimaryButton(
+                    text = "OK",
+                    onClick = { storageErrorText = null },
+                )
+            }
+        }
     }
 
     batchPlanConfirm?.let { plan ->
         val totalBatches = plan.batches.size
         val firstBatch = plan.batches.first()
         val remaining = plan.batches.drop(1).flatten()
-        AlertDialog(
-            onDismissRequest = { batchPlanConfirm = null },
-            containerColor = VaultColors.SurfaceContainer,
-            icon = {
+        GlassDialogShell(onDismissRequest = { batchPlanConfirm = null }) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 Icon(
                     imageVector = Icons.Rounded.WarningAmber,
                     contentDescription = null,
                     tint = VaultColors.Warning,
+                    modifier = Modifier.size(22.dp),
                 )
-            },
-            title = {
                 Text(
-                    if (totalBatches > 1) {
+                    text = if (totalBatches > 1) {
                         "Split into $totalBatches safe batches?"
                     } else {
                         "Storage space is tight"
                     },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = VaultColors.TextPrimary,
                 )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Free space: ${formatFileSize(plan.freeBytes)} · Selected: ${formatFileSize(plan.totalBytes)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = VaultColors.TextPrimary,
-                    )
-                    Text(
-                        text = if (totalBatches > 1) {
-                            "To keep at least 200 MB of free headroom while encrypting and verifying copies, Album Vault will run $totalBatches batches. After each batch completes, you can confirm removing its originals to free space before starting the next batch."
-                        } else {
-                            "Importing these items will leave less than 400 MB of free space on your device. Album Vault verifies every encrypted copy before asking to delete originals."
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = VaultColors.TextSecondary,
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
+            }
+            GlassStatusPill(
+                label = "FREE ${formatVaultBytes(plan.freeBytes)} · SEL ${formatVaultBytes(plan.totalBytes)}",
+                dotColor = VaultColors.Warning,
+            )
+            Text(
+                text = if (totalBatches > 1) {
+                    "To keep at least 200 MB of free headroom while encrypting and verifying copies, Album Vault will run $totalBatches batches. After each batch completes, you can confirm removing its originals to free space before starting the next batch."
+                } else {
+                    "Importing these items will leave less than 400 MB of free space on your device. Album Vault verifies every encrypted copy before asking to delete originals."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = VaultColors.TextSecondary,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+            ) {
+                GlassSecondaryButton(
+                    text = "Cancel",
+                    onClick = { batchPlanConfirm = null },
+                )
+                VercelPrimaryButton(
+                    text = if (totalBatches > 1) "Start batch 1" else "Continue",
                     onClick = {
                         batchPlanConfirm = null
-                        val albumId = selectedTargetAlbumId ?: return@Button
+                        val albumId = selectedTargetAlbumId ?: return@VercelPrimaryButton
                         executeBatch(
                             albumId = albumId,
                             batchItems = firstBatch,
@@ -879,16 +1016,9 @@ fun ImporterScreen(
                             remainingAfterThis = remaining,
                         )
                     },
-                ) {
-                    Text(if (totalBatches > 1) "Start batch 1" else "Continue")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { batchPlanConfirm = null }) {
-                    Text("Cancel")
-                }
-            },
-        )
+                )
+            }
+        }
     }
 
     if (isImporting) {
@@ -906,85 +1036,123 @@ fun ImporterScreen(
     }
 
     batchSummary?.let { summary ->
-        AlertDialog(
-            onDismissRequest = { batchSummary = null },
-            containerColor = VaultColors.SurfaceContainer,
-            title = {
+        GlassDialogShell(onDismissRequest = { batchSummary = null }) {
+            GlassStatusPill(
+                label = when {
+                    summary.pausedEarly -> "PAUSED SAFELY"
+                    summary.remainingItems.isNotEmpty() -> "BATCH ${summary.batchNumber} / ${summary.totalBatches}"
+                    else -> "FINISHED WITH ERRORS"
+                },
+                dotColor = when {
+                    summary.failedNames.isNotEmpty() && summary.importedCount == 0 -> VaultColors.Error
+                    summary.pausedEarly || summary.remainingItems.isNotEmpty() -> VaultColors.Warning
+                    else -> VaultColors.Verified
+                },
+            )
+            Text(
+                text = when {
+                    summary.pausedEarly -> "Import paused safely"
+                    summary.remainingItems.isNotEmpty() ->
+                        "Batch ${summary.batchNumber} of ${summary.totalBatches} complete"
+                    else -> "Import finished with errors"
+                },
+                style = MaterialTheme.typography.titleMedium,
+                color = VaultColors.TextPrimary,
+            )
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
-                    when {
-                        summary.pausedEarly -> "Import paused safely"
-                        summary.remainingItems.isNotEmpty() ->
-                            "Batch ${summary.batchNumber} of ${summary.totalBatches} complete"
-                        else -> "Import finished with errors"
+                    text = "${summary.importedCount} ${if (summary.importedCount == 1) "item" else "items"} encrypted and verified.",
+                    style = VaultTextStyles.TabularMeta,
+                    color = VaultColors.Verified,
+                )
+                if (summary.pausedEarly) {
+                    Text(
+                        text = "Stopped after the current item finished. ${summary.remainingItems.size} remaining ${if (summary.remainingItems.size == 1) "item was" else "items were"} not imported yet.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = VaultColors.TextSecondary,
+                    )
+                } else if (summary.remainingItems.isNotEmpty()) {
+                    Text(
+                        text = "After confirming removal of the encrypted originals to free space, continue to import the remaining ${summary.remainingItems.size} ${if (summary.remainingItems.size == 1) "item" else "items"}.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = VaultColors.TextSecondary,
+                    )
+                }
+                if (summary.failedNames.isNotEmpty()) {
+                    Text(
+                        text = "Failed (${summary.failedNames.size}): " +
+                            summary.failedNames.take(5).joinToString(", ") +
+                            if (summary.failedNames.size > 5) "…" else "",
+                        style = VaultTextStyles.MonoAudit,
+                        color = VaultColors.Error,
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+            ) {
+                GlassSecondaryButton(
+                    text = if (summary.remainingItems.isNotEmpty()) "Later" else "Close",
+                    onClick = {
+                        batchSummary = null
+                        onBack()
                     },
                 )
-            },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "${summary.importedCount} ${if (summary.importedCount == 1) "item" else "items"} encrypted and verified.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = VaultColors.Verified,
-                    )
-                    if (summary.pausedEarly) {
-                        Text(
-                            text = "Stopped after the current item finished. ${summary.remainingItems.size} remaining ${if (summary.remainingItems.size == 1) "item was" else "items were"} not imported yet.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = VaultColors.TextSecondary,
-                        )
-                    } else if (summary.remainingItems.isNotEmpty()) {
-                        Text(
-                            text = "After confirming removal of the encrypted originals to free space, continue to import the remaining ${summary.remainingItems.size} ${if (summary.remainingItems.size == 1) "item" else "items"}.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = VaultColors.TextSecondary,
-                        )
-                    }
-                    if (summary.failedNames.isNotEmpty()) {
-                        Text(
-                            text = "Failed (${summary.failedNames.size}): " +
-                                summary.failedNames.take(5).joinToString(", ") +
-                                if (summary.failedNames.size > 5) "…" else "",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = VaultColors.Error,
-                        )
-                    }
-                }
-            },
-            confirmButton = {
                 if (summary.remainingItems.isNotEmpty()) {
-                    Button(
+                    VercelPrimaryButton(
+                        text = if (summary.pausedEarly) "Resume" else "Next batch",
                         onClick = {
                             val remaining = summary.remainingItems
                             batchSummary = null
                             planAndStartImport(remaining)
                         },
-                    ) {
-                        Text(if (summary.pausedEarly) "Resume import" else "Continue next batch")
-                    }
+                    )
                 } else {
-                    Button(
+                    VercelPrimaryButton(
+                        text = "Done",
                         onClick = {
                             batchSummary = null
                             onBack()
                         },
-                    ) {
-                        Text("Done")
-                    }
+                    )
                 }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        batchSummary = null
-                        onBack()
-                    },
-                ) {
-                    Text(if (summary.remainingItems.isNotEmpty()) "Done for now" else "Close")
-                }
-            },
+            }
+        }
+    }
+}
+
+@Composable
+private fun GlassDialogShell(
+    onDismissRequest: () -> Unit,
+    properties: DialogProperties = DialogProperties(),
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = properties,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 380.dp)
+                .liquidGlass(
+                    shape = RoundedCornerShape(26.dp),
+                    fillColor = VaultColors.GlassFillDark,
+                    sheenTopColor = Color.White.copy(alpha = 0.14f),
+                    borderWidth = 1.dp,
+                    borderBrush = glassBorderBrush(
+                        bright = Color.White.copy(alpha = 0.30f),
+                        mid = Color.White.copy(alpha = 0.12f),
+                        dim = Color.White.copy(alpha = 0.05f),
+                    ),
+                )
+                .padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            content = content,
         )
     }
 }
@@ -994,28 +1162,41 @@ private fun CloudBackupTipCard(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
+    GlassCard(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        color = VaultColors.PrimaryContainer.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, VaultColors.Primary.copy(alpha = 0.35f)),
+        shape = RoundedCornerShape(20.dp),
+        elevated = true,
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.CloudOff,
-                    contentDescription = null,
-                    tint = VaultColors.Primary,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "About cloud backups",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = VaultColors.TextPrimary,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CloudOff,
+                        contentDescription = null,
+                        tint = VaultColors.TextPrimary,
+                        modifier = Modifier.size(17.dp),
+                    )
+                    Text(
+                        text = "About cloud backups",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = VaultColors.TextPrimary,
+                    )
+                }
+                GlassStatusPill(
+                    label = "HEADS UP",
+                    dotColor = VaultColors.InfoTint,
                 )
             }
             Text(
@@ -1027,9 +1208,11 @@ private fun CloudBackupTipCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
             ) {
-                TextButton(onClick = onDismiss) {
-                    Text("Got it")
-                }
+                GlassSecondaryButton(
+                    text = "Got it",
+                    onClick = onDismiss,
+                    modifier = Modifier.height(36.dp),
+                )
             }
         }
     }
@@ -1041,47 +1224,93 @@ private fun PartialAccessBanner(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        color = VaultColors.WarningContainer,
-        border = BorderStroke(1.dp, VaultColors.Warning.copy(alpha = 0.45f)),
+    val (pillLabel, title, message, primaryLabel) = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> listOf(
+            "LIMITED",
+            "Limited photo & video access",
+            "Android is only sharing the items you selected. Allow all photos and videos to browse every device album.",
+            "Select more",
+        )
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> listOf(
+            "PARTIAL",
+            "Partial media access",
+            "Only photos or videos access was granted. Allow both photos and videos to browse your entire library.",
+            "Allow both",
+        )
+        else -> listOf(
+            "READ ONLY",
+            "Write access required",
+            "Only storage read access was granted. Allow storage write permission so originals can be removed after encrypting.",
+            "Grant access",
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .liquidGlass(
+                shape = RoundedCornerShape(20.dp),
+                fillColor = VaultColors.WarningContainer,
+                sheenTopColor = Color.White.copy(alpha = 0.08f),
+                borderWidth = 0.9.dp,
+                borderBrush = glassBorderBrush(
+                    bright = VaultColors.Warning.copy(alpha = 0.50f),
+                    mid = VaultColors.Warning.copy(alpha = 0.25f),
+                    dim = VaultColors.Warning.copy(alpha = 0.12f),
+                ),
+            )
+            .padding(14.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(verticalAlignment = Alignment.Top) {
-                Icon(
-                    imageVector = Icons.Rounded.Info,
-                    contentDescription = null,
-                    tint = VaultColors.Warning,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Limited photo & video access",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = VaultColors.Warning,
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = null,
+                        tint = VaultColors.Warning,
+                        modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = "Android is only sharing the items you selected. Allow all photos and videos to browse every device album.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = VaultColors.TextPrimary.copy(alpha = 0.9f),
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = VaultColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
+                Spacer(modifier = Modifier.width(8.dp))
+                GlassStatusPill(
+                    label = pillLabel,
+                    dotColor = VaultColors.Warning,
+                )
             }
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = VaultColors.TextPrimary.copy(alpha = 0.86f),
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
             ) {
-                TextButton(onClick = onOpenSettings) {
-                    Text("App settings")
-                }
-                Button(onClick = onAdjustAccess) {
-                    Text("Select more")
-                }
+                GlassSecondaryButton(
+                    text = "Settings",
+                    onClick = onOpenSettings,
+                    modifier = Modifier.height(38.dp),
+                )
+                VercelPrimaryButton(
+                    text = primaryLabel,
+                    onClick = onAdjustAccess,
+                    modifier = Modifier.height(38.dp),
+                )
             }
         }
     }
@@ -1093,38 +1322,71 @@ private fun PermissionRequiredContent(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
+    Box(
         modifier = modifier.padding(VaultSpacing.Lg),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = Icons.Rounded.PhotoLibrary,
-            contentDescription = null,
-            tint = VaultColors.Primary,
-            modifier = Modifier.size(56.dp),
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            text = "Allow access to your media",
-            style = MaterialTheme.typography.headlineSmall,
-            color = VaultColors.TextPrimary,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "Album Vault works 100% offline. It only needs scoped media access so you can choose device albums or items to encrypt.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = VaultColors.TextSecondary,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(modifier = Modifier.height(24.dp))
-        Button(onClick = onRequestPermission) {
-            Text("Grant media access")
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        OutlinedButton(onClick = onOpenSettings) {
-            Text("Open app settings")
+        GlassCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 360.dp),
+            shape = RoundedCornerShape(28.dp),
+            elevated = true,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .liquidGlass(
+                            shape = CircleShape,
+                            fillColor = VaultColors.GlassFillActive,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PhotoLibrary,
+                        contentDescription = null,
+                        tint = VaultColors.Primary,
+                        modifier = Modifier.size(30.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+                GlassStatusPill(
+                    label = "100% OFFLINE",
+                    dotColor = VaultColors.Verified,
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = "Allow access to your media",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = VaultColors.TextPrimary,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Album Vault only requests scoped media access so you can choose device albums or items to encrypt locally.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = VaultColors.TextSecondary,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(modifier = Modifier.height(24.dp))
+                VercelPrimaryButton(
+                    text = "Grant media access",
+                    onClick = onRequestPermission,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                GlassSecondaryButton(
+                    text = "Open app settings",
+                    onClick = onOpenSettings,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }
@@ -1149,23 +1411,28 @@ private fun DeviceAlbumCard(
         }
     }
 
-    Surface(
+    val shape = RoundedCornerShape(20.dp)
+    GlassCard(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
-        color = VaultColors.SurfaceContainer,
-        border = BorderStroke(
-            width = if (selectedCount > 0) 1.5.dp else 1.dp,
-            color = if (selectedCount > 0) VaultColors.Primary else VaultColors.OutlineVariant,
-        ),
+            .then(
+                if (selectedCount > 0) {
+                    Modifier.border(1.4.dp, VaultColors.Primary, shape)
+                } else {
+                    Modifier
+                },
+            ),
+        shape = shape,
+        elevated = selectedCount > 0,
+        onClick = onClick,
     ) {
         Column {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(1.1f)
+                    .aspectRatio(1.08f)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(15.dp))
                     .background(VaultColors.SurfaceContainerHigh),
             ) {
                 val bmp = displayBmp
@@ -1180,32 +1447,33 @@ private fun DeviceAlbumCard(
                     Icon(
                         imageVector = Icons.Rounded.PhotoLibrary,
                         contentDescription = null,
-                        tint = VaultColors.TextSecondary.copy(alpha = 0.55f),
+                        tint = VaultColors.TextTertiary,
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(28.dp)
                             .align(Alignment.Center),
                     )
                 }
 
                 if (selectedCount > 0) {
-                    Surface(
+                    Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(8.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        color = VaultColors.Primary,
+                            .padding(8.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(VaultColors.Primary)
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
                     ) {
                         Text(
-                            text = "$selectedCount selected",
-                            style = MaterialTheme.typography.labelMedium,
+                            text = "$selectedCount",
+                            style = VaultTextStyles.MonoAudit.copy(fontWeight = FontWeight.Bold),
                             color = VaultColors.OnPrimary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         )
                     }
                 }
             }
             Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
                     text = album.name,
@@ -1216,8 +1484,8 @@ private fun DeviceAlbumCard(
                 )
                 Text(
                     text = if (album.items.size == 1) "1 item" else "${album.items.size} items",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = VaultColors.TextSecondary,
+                    style = VaultTextStyles.TabularMeta,
+                    color = VaultColors.TextTertiary,
                 )
             }
         }
@@ -1229,15 +1497,21 @@ private fun DeviceMediaGrid(
     items: List<DeviceMediaItem>,
     selectedUris: Set<String>,
     cache: LruCache<String, Bitmap>,
+    bottomPadding: Dp,
     onToggleItem: (DeviceMediaItem) -> Unit,
 ) {
     val context = LocalContext.current
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+        contentPadding = PaddingValues(
+            start = 10.dp,
+            end = 10.dp,
+            top = 8.dp,
+            bottom = bottomPadding,
+        ),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         items(items, key = { it.contentUri.toString() }) { item ->
             val selected = item.contentUri.toString() in selectedUris
@@ -1247,18 +1521,32 @@ private fun DeviceMediaGrid(
             ) {
                 value = loadDeviceThumbnail(context = context, item = item, cache = cache)
             }
+            val scale by animateFloatAsState(
+                targetValue = if (selected) 0.94f else 1f,
+                animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
+                label = "thumbSelectScale",
+            )
+            val shape = RoundedCornerShape(12.dp)
 
             Box(
                 modifier = Modifier
                     .aspectRatio(1f)
-                    .clip(RoundedCornerShape(4.dp))
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .clip(shape)
                     .background(VaultColors.SurfaceContainerHigh)
-                    .clickable { onToggleItem(item) }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { onToggleItem(item) },
+                    )
                     .then(
                         if (selected) {
-                            Modifier.border(2.5.dp, VaultColors.Primary, RoundedCornerShape(4.dp))
+                            Modifier.border(2.dp, VaultColors.Primary, shape)
                         } else {
-                            Modifier
+                            Modifier.border(0.6.dp, Color.White.copy(alpha = 0.08f), shape)
                         },
                     ),
             ) {
@@ -1274,9 +1562,9 @@ private fun DeviceMediaGrid(
                     Icon(
                         imageVector = if (item.type == MediaType.VIDEO) Icons.Rounded.PlayArrow else Icons.Rounded.Image,
                         contentDescription = null,
-                        tint = VaultColors.TextSecondary.copy(alpha = 0.5f),
+                        tint = VaultColors.TextTertiary,
                         modifier = Modifier
-                            .size(28.dp)
+                            .size(26.dp)
                             .align(Alignment.Center),
                     )
                 }
@@ -1285,47 +1573,64 @@ private fun DeviceMediaGrid(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(VaultColors.Primary.copy(alpha = 0.24f)),
+                            .background(Color.White.copy(alpha = 0.14f)),
                     )
                 }
 
-                Icon(
-                    imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                    contentDescription = if (selected) "Selected" else "Not selected",
-                    tint = if (selected) VaultColors.Primary else Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .size(22.dp)
-                        .background(Color.Black.copy(alpha = 0.35f), CircleShape),
-                )
+                if (selected) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.35f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Selected",
+                            tint = VaultColors.Primary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(7.dp)
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.28f))
+                            .border(1.3.dp, Color.White.copy(alpha = 0.78f), CircleShape),
+                    )
+                }
 
                 if (item.type == MediaType.VIDEO) {
-                    Surface(
+                    Row(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(5.dp),
-                        shape = RoundedCornerShape(6.dp),
-                        color = Color.Black.copy(alpha = 0.72f),
-                        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.15f)),
+                            .padding(6.dp)
+                            .liquidGlass(
+                                shape = RoundedCornerShape(999.dp),
+                                fillColor = Color.Black.copy(alpha = 0.64f),
+                                sheenTopColor = Color.White.copy(alpha = 0.12f),
+                                borderWidth = 0.6.dp,
+                            )
+                            .padding(horizontal = 6.dp, vertical = 2.5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(12.dp),
-                            )
-                            Spacer(modifier = Modifier.width(2.dp))
-                            Text(
-                                text = formatVideoDuration(item.durationMs),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White,
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(11.dp),
+                        )
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Text(
+                            text = formatDurationBadge(item.durationMs),
+                            style = VaultTextStyles.MonoAudit.copy(color = Color.White),
+                        )
                     }
                 }
             }
@@ -1335,87 +1640,190 @@ private fun DeviceMediaGrid(
 
 @Composable
 private fun TargetVaultAlbumDialog(
-    albums: List<com.personal.albumvault.core.model.VaultAlbum>,
+    albums: List<VaultAlbum>,
     selectedAlbumId: String?,
     onSelect: (String) -> Unit,
-    onCreateNew: () -> Unit,
+    onCreateInline: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = VaultColors.SurfaceContainer,
-        title = { Text("Choose vault album") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+    var creatingInline by remember { mutableStateOf(albums.isEmpty()) }
+    var newAlbumName by remember { mutableStateOf("") }
+
+    fun submitNewAlbum() {
+        val trimmed = newAlbumName.trim()
+        if (trimmed.isNotEmpty()) {
+            onCreateInline(trimmed)
+        }
+    }
+
+    GlassDialogShell(onDismissRequest = onDismiss) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "Save to vault album",
+                style = MaterialTheme.typography.titleMedium,
+                color = VaultColors.TextPrimary,
+            )
+            GlassIconButton(
+                onClick = onDismiss,
+                size = 32.dp,
+                fillColor = VaultColors.GlassFill,
             ) {
-                if (albums.isEmpty()) {
-                    Text(
-                        text = "No vault albums yet. Create your first album to hold these hidden items.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = VaultColors.TextSecondary,
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                } else {
-                    albums.forEach { album ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onSelect(album.id) }
-                                .padding(vertical = 6.dp, horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(
-                                selected = selectedAlbumId == album.id,
-                                onClick = { onSelect(album.id) },
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Close",
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (albums.isEmpty()) {
+                Text(
+                    text = "Create your first vault album to store these encrypted items.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = VaultColors.TextSecondary,
+                )
+            } else {
+                albums.forEach { album ->
+                    val isSelected = selectedAlbumId == album.id
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .liquidGlass(
+                                shape = RoundedCornerShape(14.dp),
+                                fillColor = if (isSelected) VaultColors.GlassFillActive else VaultColors.GlassFill,
+                                borderWidth = if (isSelected) 1.dp else 0.7.dp,
+                                borderBrush = if (isSelected) {
+                                    glassBorderBrush(
+                                        bright = Color.White.copy(alpha = 0.55f),
+                                        mid = Color.White.copy(alpha = 0.28f),
+                                        dim = Color.White.copy(alpha = 0.14f),
+                                    )
+                                } else {
+                                    glassBorderBrush()
+                                },
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = album.name,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = VaultColors.TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                            .clickable { onSelect(album.id) }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Folder,
+                            contentDescription = null,
+                            tint = if (isSelected) VaultColors.Primary else VaultColors.TextSecondary,
+                            modifier = Modifier.size(19.dp),
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = album.name,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            ),
+                            color = VaultColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Selected",
+                                tint = VaultColors.Primary,
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
+                }
+            }
+
+            if (creatingInline) {
+                if (albums.isNotEmpty()) {
                     HorizontalDivider(
                         modifier = Modifier.padding(vertical = 6.dp),
-                        color = VaultColors.OutlineVariant,
+                        color = Color.White.copy(alpha = 0.08f),
                     )
                 }
-
+                OutlinedTextField(
+                    value = newAlbumName,
+                    onValueChange = { if (it.length <= 60) newAlbumName = it },
+                    singleLine = true,
+                    placeholder = { Text("Album name", color = VaultColors.TextTertiary) },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submitNewAlbum() }),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = VaultColors.Primary,
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
+                        focusedTextColor = VaultColors.TextPrimary,
+                        unfocusedTextColor = VaultColors.TextPrimary,
+                        cursorColor = VaultColors.Primary,
+                        focusedContainerColor = VaultColors.GlassFill,
+                        unfocusedContainerColor = VaultColors.GlassFill,
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onCreateNew)
-                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                        .padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                ) {
+                    if (albums.isNotEmpty()) {
+                        GlassSecondaryButton(
+                            text = "Cancel",
+                            onClick = {
+                                creatingInline = false
+                                newAlbumName = ""
+                            },
+                            modifier = Modifier.height(40.dp),
+                        )
+                    }
+                    VercelPrimaryButton(
+                        text = "Create",
+                        enabled = newAlbumName.trim().isNotEmpty(),
+                        onClick = { submitNewAlbum() },
+                        modifier = Modifier.height(40.dp),
+                    )
+                }
+            } else {
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlass(
+                            shape = RoundedCornerShape(14.dp),
+                            fillColor = VaultColors.GlassFillElevated,
+                            borderWidth = 0.8.dp,
+                        )
+                        .clickable { creatingInline = true }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.CreateNewFolder,
                         contentDescription = null,
                         tint = VaultColors.Primary,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(19.dp),
                     )
-                    Spacer(modifier = Modifier.width(12.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = "+ New album",
+                        text = "New album",
                         style = MaterialTheme.typography.titleSmall,
                         color = VaultColors.Primary,
                     )
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close")
-            }
-        },
-    )
+        }
+    }
 }
 
 @Composable
@@ -1430,76 +1838,90 @@ private fun ImportProgressDialog(
     val total = (progress?.total ?: 1).coerceAtLeast(1)
     val fraction = (current.toFloat() / total.toFloat()).coerceIn(0f, 1f)
     val title = if (totalBatches > 1) {
-        "Batch $batchNumber of $totalBatches · Encrypting…"
+        "Encrypting batch $batchNumber of $totalBatches"
     } else {
-        "Encrypting media…"
+        "Encrypting media"
     }
 
-    AlertDialog(
+    GlassDialogShell(
         onDismissRequest = {},
         properties = DialogProperties(
             dismissOnBackPress = false,
             dismissOnClickOutside = false,
         ),
-        containerColor = VaultColors.SurfaceContainer,
-        title = { Text(title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "$current / $total",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = VaultColors.Primary,
-                    )
-                    Text(
-                        text = "${(fraction * 100f).toInt()}%",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = VaultColors.TextSecondary,
-                    )
-                }
-                LinearProgressIndicator(
-                    progress = { fraction },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp)),
-                    color = VaultColors.Primary,
-                    trackColor = VaultColors.SurfaceContainerHighest,
-                )
-                val fileName = progress?.currentName.orEmpty()
-                if (fileName.isNotEmpty()) {
-                    Text(
-                        text = fileName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = VaultColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Text(
-                    text = if (stopping) {
-                        "Finishing the current item, then stopping safely…"
-                    } else {
-                        "Each file is encrypted and verified before you are asked to remove its Gallery original."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = VaultColors.TextSecondary,
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            GlassStatusPill(
+                label = if (stopping) "STOPPING" else "AES-256-GCM",
+                dotColor = if (stopping) VaultColors.Warning else VaultColors.Verified,
+            )
+            Text(
+                text = "${(fraction * 100f).toInt()}%",
+                style = VaultTextStyles.MonoAudit,
+                color = VaultColors.TextSecondary,
+            )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = VaultColors.TextPrimary,
+            )
+            Text(
+                text = "$current / $total",
+                style = VaultTextStyles.TabularMeta,
+                color = VaultColors.TextSecondary,
+            )
+        }
+
+        LinearProgressIndicator(
+            progress = { fraction },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(999.dp)),
+            color = VaultColors.Primary,
+            trackColor = Color.White.copy(alpha = 0.14f),
+        )
+
+        val fileName = progress?.currentName.orEmpty()
+        if (fileName.isNotEmpty()) {
+            Text(
+                text = fileName,
+                style = VaultTextStyles.MonoAudit,
+                color = VaultColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        Text(
+            text = if (stopping) {
+                "Finishing the current item, then stopping safely…"
+            } else {
+                "Each file is encrypted and verified before you are asked to remove its Gallery original."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = VaultColors.TextTertiary,
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            GlassSecondaryButton(
+                text = if (stopping) "Stopping…" else "Stop after current",
                 enabled = !stopping,
                 onClick = onStopAfterCurrent,
-            ) {
-                Text(if (stopping) "Stopping…" else "Stop after current")
-            }
-        },
-    )
+                modifier = Modifier.height(42.dp),
+            )
+        }
+    }
 }
 
 private fun requiredMediaPermissions(): Array<String> = when {
@@ -1540,6 +1962,15 @@ private fun queryMediaAccessLevel(context: Context): MediaAccessLevel {
             when {
                 images && video -> MediaAccessLevel.FULL
                 images || video -> MediaAccessLevel.PARTIAL
+                else -> MediaAccessLevel.NONE
+            }
+        }
+        Build.VERSION.SDK_INT <= Build.VERSION_CODES.P -> {
+            val read = granted(Manifest.permission.READ_EXTERNAL_STORAGE)
+            val write = granted(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            when {
+                read && write -> MediaAccessLevel.FULL
+                read -> MediaAccessLevel.PARTIAL
                 else -> MediaAccessLevel.NONE
             }
         }

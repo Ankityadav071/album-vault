@@ -387,4 +387,99 @@ class VaultRepositoryTest {
             // Expected
         }
     }
+
+    @Test
+    fun favoriteAndIntegrityCheckDetectMissingOrphanAndCorruptFiles() {
+        val clock = TestClock()
+        val vaultDir = tempFolder.newFolder("integrity-vault")
+        val repo = VaultRepository(
+            fileStore = VaultFileStore(vaultDir),
+            headerStore = HeaderStore(vaultDir),
+            indexStore = IndexStore(vaultDir),
+            session = VaultSession(nowElapsedMs = { clock.elapsedMs }),
+            kdfIterations = testKdfIterations,
+            nowWallMs = { clock.wallMs },
+            nowElapsedMs = { clock.elapsedMs },
+        )
+        repo.setupVault("123456".toCharArray())
+        val album = repo.createAlbum("Private")
+        val goodId = "good-photo-1"
+        val corruptId = "corrupt-photo-2"
+        val goodPlain = "hello-encrypted-photo".toByteArray()
+        val corruptPlain = "will-be-corrupted".toByteArray()
+
+        repo.session.withDekCopy { dek ->
+            repo.fileStore.blobFile(goodId).writeBytes(
+                com.personal.albumvault.core.crypto.VaultCipher.encryptObject(goodPlain, dek, goodId, "photo"),
+            )
+            repo.fileStore.thumbFile(goodId).writeBytes(
+                com.personal.albumvault.core.crypto.VaultCipher.encryptObject("thumb".toByteArray(), dek, goodId, "thumb"),
+            )
+            val badBytes = com.personal.albumvault.core.crypto.VaultCipher.encryptObject(corruptPlain, dek, corruptId, "photo")
+            badBytes[badBytes.lastIndex] = (badBytes[badBytes.lastIndex].toInt() xor 0xFF).toByte()
+            repo.fileStore.blobFile(corruptId).writeBytes(badBytes)
+            // Orphan blob + thumb not listed in index
+            repo.fileStore.blobFile("orphan-blob-1").writeBytes(byteArrayOf(1, 2, 3))
+            repo.fileStore.thumbFile("orphan-thumb-1").writeBytes(byteArrayOf(4, 5, 6))
+        }
+
+        val items = listOf(
+            VaultMediaItem(
+                id = goodId,
+                albumId = album.id,
+                type = MediaType.PHOTO,
+                mimeType = "image/jpeg",
+                originalDisplayName = "good.jpg",
+                originalRelativePath = "DCIM/Camera",
+                originalDateTakenMs = 1L,
+                originalDateModifiedSec = 1L,
+                width = 100,
+                height = 100,
+                durationMs = 0L,
+                plaintextSizeBytes = goodPlain.size.toLong(),
+                isChunked = false,
+                createdAtMs = 1L,
+                importedAtMs = 2L,
+            ),
+            VaultMediaItem(
+                id = corruptId,
+                albumId = album.id,
+                type = MediaType.PHOTO,
+                mimeType = "image/jpeg",
+                originalDisplayName = "bad.jpg",
+                originalRelativePath = "DCIM/Camera",
+                originalDateTakenMs = 2L,
+                originalDateModifiedSec = 2L,
+                width = 100,
+                height = 100,
+                durationMs = 0L,
+                plaintextSizeBytes = corruptPlain.size.toLong(),
+                isChunked = false,
+                createdAtMs = 2L,
+                importedAtMs = 3L,
+            ),
+        )
+        repo.addImportedItems(items, emptyList())
+
+        repo.setFavorite(setOf(goodId), true)
+        assertTrue(repo.loadIndex().items.first { it.id == goodId }.isFavorite)
+        assertFalse(repo.loadIndex().items.first { it.id == corruptId }.isFavorite)
+        repo.setFavorite(setOf(goodId), false)
+        assertFalse(repo.loadIndex().items.first { it.id == goodId }.isFavorite)
+
+        val report = repo.verifyIntegrity()
+        assertEquals(2, report.totalItems)
+        assertEquals(1, report.validItems)
+        assertEquals(listOf(corruptId), report.corruptBlobIds)
+        assertEquals(listOf(corruptId), report.missingThumbIds)
+        assertEquals(listOf("orphan-blob-1"), report.orphanBlobIds)
+        assertEquals(listOf("orphan-thumb-1"), report.orphanThumbIds)
+        assertFalse(report.isHealthy)
+        assertEquals(2, report.orphanCount)
+
+        val removed = repo.cleanupOrphans(report.orphanBlobIds, report.orphanThumbIds)
+        assertEquals(2, removed)
+        val afterCleanup = repo.verifyIntegrity()
+        assertEquals(0, afterCleanup.orphanCount)
+    }
 }
