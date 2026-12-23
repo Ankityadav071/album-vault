@@ -181,8 +181,14 @@ class VaultRepository(
     }
 
     fun changePin(currentPin: CharArray, newPin: CharArray): Boolean = synchronized(lock) {
+        check(session.isUnlocked) { "Vault must be unlocked to change PIN" }
         validatePin(newPin)
         val header = headerStore.load()
+        val nowWall = nowWallMs()
+        val nowElapsed = nowElapsedMs()
+        if (LockoutManager.remainingCooldownMs(header, nowWall, nowElapsed) > 0L) {
+            return@synchronized false
+        }
 
         val currentPinCopy = currentPin.copyOf()
         val newPinCopy = newPin.copyOf()
@@ -202,6 +208,8 @@ class VaultRepository(
                     aad = VaultCipher.HEADER_WRAP_AAD,
                 )
             } catch (_: GeneralSecurityException) {
+                val updatedHeader = LockoutManager.recordFailure(header, nowWall, nowElapsed)
+                headerStore.saveAtomic(updatedHeader)
                 return@synchronized false
             }
 
@@ -468,6 +476,9 @@ class VaultRepository(
         onProgress: (Long) -> Unit = {},
     ) {
         synchronized(lock) {
+            require(fileStore.vaultDir.name == "vault") {
+                "Vault directory must be named 'vault', got '${fileStore.vaultDir.name}'"
+            }
             validatePin(newDevicePin)
             val vaultRootDir = fileStore.vaultDir.parentFile
                 ?: throw IllegalStateException("Vault directory has no parent directory: ${fileStore.vaultDir.path}")

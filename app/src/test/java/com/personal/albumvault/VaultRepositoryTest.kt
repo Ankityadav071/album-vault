@@ -312,4 +312,79 @@ class VaultRepositoryTest {
         validRepo.session.lock()
         assertEquals(UnlockResult.Success, validRepo.unlockWithPin("1234".toCharArray()))
     }
+
+    @Test
+    fun changePinEnforcesUnlockedSessionAndLockout() {
+        val clock = TestClock()
+        val repo = createRepository(rootName = "change-pin-lockout", clock = clock)
+        repo.setupVault("123456".toCharArray())
+
+        // Locked session must reject changePin without recording a failure.
+        repo.session.lock()
+        try {
+            repo.changePin("123456".toCharArray(), "654321".toCharArray())
+            fail("Expected IllegalStateException when calling changePin while locked")
+        } catch (_: IllegalStateException) {
+            assertEquals(0, repo.readHeader().failedAttempts)
+        }
+
+        // Unlock and exhaust 5 wrong currentPin attempts via changePin.
+        assertEquals(UnlockResult.Success, repo.unlockWithPin("123456".toCharArray()))
+        for (attempt in 1..4) {
+            assertFalse(repo.changePin("000000".toCharArray(), "654321".toCharArray()))
+            assertEquals(attempt, repo.readHeader().failedAttempts)
+            assertEquals(0L, repo.readHeader().lockoutRemainingMsAtStart)
+        }
+
+        // 5th wrong attempt triggers 30s lockout cooldown.
+        assertFalse(repo.changePin("000000".toCharArray(), "654321".toCharArray()))
+        assertEquals(5, repo.readHeader().failedAttempts)
+        assertEquals(30_000L, repo.readHeader().lockoutRemainingMsAtStart)
+
+        // During cooldown, even the correct currentPin is rejected without modifying header.
+        clock.wallMs += 5_000L
+        clock.elapsedMs += 5_000L
+        assertFalse(repo.changePin("123456".toCharArray(), "654321".toCharArray()))
+        assertEquals(5, repo.readHeader().failedAttempts)
+
+        // Existing PIN remains unchanged and unlocks after cooldown expires.
+        clock.wallMs += 25_000L
+        clock.elapsedMs += 25_000L
+        repo.session.lock()
+        assertEquals(UnlockResult.Success, repo.unlockWithPin("123456".toCharArray()))
+        assertEquals(0, repo.readHeader().failedAttempts)
+
+        // Also confirm changePin succeeds after unlocking and resets nothing unexpectedly.
+        assertTrue(repo.changePin("123456".toCharArray(), "654321".toCharArray()))
+        repo.session.lock()
+        assertTrue(repo.unlockWithPin("123456".toCharArray()) is UnlockResult.WrongPin)
+        assertEquals(UnlockResult.Success, repo.unlockWithPin("654321".toCharArray()))
+    }
+
+    @Test
+    fun restoreBackupRequiresVaultDirectoryName() {
+        val clock = TestClock()
+        val rootDir = tempFolder.newFolder("bad-vault-name-root")
+        val wrongDir = File(rootDir, "not-vault")
+        val repo = VaultRepository(
+            fileStore = VaultFileStore(wrongDir),
+            headerStore = HeaderStore(wrongDir),
+            indexStore = IndexStore(wrongDir),
+            session = VaultSession(nowElapsedMs = { clock.elapsedMs }),
+            kdfIterations = testKdfIterations,
+            nowWallMs = { clock.wallMs },
+            nowElapsedMs = { clock.elapsedMs },
+        )
+
+        try {
+            repo.restoreBackup(
+                backupPassphrase = "correct-horse-battery".toCharArray(),
+                newDevicePin = "123456".toCharArray(),
+                input = ByteArrayInputStream(ByteArray(0)),
+            )
+            fail("Expected IllegalArgumentException when vaultDir.name != 'vault'")
+        } catch (_: IllegalArgumentException) {
+            // Expected
+        }
+    }
 }
