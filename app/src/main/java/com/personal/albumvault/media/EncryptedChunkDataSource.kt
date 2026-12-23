@@ -32,6 +32,9 @@ class EncryptedChunkDataSource(
     private var opened: Boolean = false
 
     override fun open(dataSpec: DataSpec): Long {
+        if (opened || reader != null || dekCopy != null) {
+            close()
+        }
         uri = dataSpec.uri
         transferInitializing(dataSpec)
 

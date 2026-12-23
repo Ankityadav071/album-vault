@@ -99,69 +99,81 @@ fun PinDots(
         }
     }
 
-    Row(
-        modifier = modifier
-            .height(32.dp)
-            .graphicsLayer {
-                translationX = shakeOffset.value
-            }
-            .semantics {
-                contentDescription = "$enteredLength of $MAX_PIN_LENGTH digits entered"
-            },
-        horizontalArrangement = Arrangement.spacedBy(dotSpacing, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
+    Column(
+        modifier = modifier.semantics {
+            contentDescription = "$enteredLength of $MAX_PIN_LENGTH digits entered"
+        },
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        repeat(slotCount) { index ->
-            val filled = index < enteredLength
-            val dotScale by animateFloatAsState(
-                targetValue = if (filled) 1.0f else 0.82f,
-                animationSpec = spring(
-                    dampingRatio = 0.48f,
-                    stiffness = Spring.StiffnessMedium,
-                ),
-                label = "pinDotScale",
-            )
-            val glowAlpha by animateFloatAsState(
-                targetValue = if (filled) 0.42f else 0f,
-                animationSpec = tween(180),
-                label = "pinDotGlow",
-            )
+        Row(
+            modifier = Modifier
+                .height(32.dp)
+                .graphicsLayer {
+                    translationX = shakeOffset.value
+                },
+            horizontalArrangement = Arrangement.spacedBy(dotSpacing, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            repeat(slotCount) { index ->
+                val filled = index < enteredLength
+                val dotScale by animateFloatAsState(
+                    targetValue = if (filled) 1.0f else 0.82f,
+                    animationSpec = spring(
+                        dampingRatio = 0.48f,
+                        stiffness = Spring.StiffnessMedium,
+                    ),
+                    label = "pinDotScale",
+                )
+                val glowAlpha by animateFloatAsState(
+                    targetValue = if (filled) 0.42f else 0f,
+                    animationSpec = tween(180),
+                    label = "pinDotGlow",
+                )
 
-            Box(
-                modifier = Modifier
-                    .size(dotSize)
-                    .drawBehind {
-                        if (glowAlpha > 0f) {
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        filledColor.copy(alpha = glowAlpha),
-                                        Color.Transparent,
+                Box(
+                    modifier = Modifier
+                        .size(dotSize)
+                        .drawBehind {
+                            if (glowAlpha > 0f) {
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(
+                                            filledColor.copy(alpha = glowAlpha),
+                                            Color.Transparent,
+                                        ),
+                                        radius = size.maxDimension * 1.35f,
                                     ),
                                     radius = size.maxDimension * 1.35f,
-                                ),
-                                radius = size.maxDimension * 1.35f,
-                            )
+                                )
+                            }
                         }
-                    }
-                    .graphicsLayer {
-                        scaleX = dotScale
-                        scaleY = dotScale
-                    }
-                    .clip(CircleShape)
-                    .background(
-                        if (filled) filledColor else VaultColors.GlassFill,
-                        CircleShape,
-                    )
-                    .border(
-                        width = if (filled) 0.8.dp else 1.1.dp,
-                        color = when {
-                            isError -> VaultColors.Error
-                            filled -> Color.White.copy(alpha = 0.9f)
-                            else -> VaultColors.GlassBorderBright.copy(alpha = 0.55f)
-                        },
-                        shape = CircleShape,
-                    ),
+                        .graphicsLayer {
+                            scaleX = dotScale
+                            scaleY = dotScale
+                        }
+                        .clip(CircleShape)
+                        .background(
+                            if (filled) filledColor else VaultColors.GlassFill,
+                            CircleShape,
+                        )
+                        .border(
+                            width = if (filled) 0.8.dp else 1.1.dp,
+                            color = when {
+                                isError -> VaultColors.Error
+                                filled -> Color.White.copy(alpha = 0.9f)
+                                else -> VaultColors.GlassBorderBright.copy(alpha = 0.55f)
+                            },
+                            shape = CircleShape,
+                        ),
+                )
+            }
+        }
+        if (enteredLength > 8) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "$enteredLength / $MAX_PIN_LENGTH",
+                style = VaultTextStyles.MonoAudit,
+                color = if (enteredLength == MAX_PIN_LENGTH) VaultColors.Primary else VaultColors.TextTertiary,
             )
         }
     }

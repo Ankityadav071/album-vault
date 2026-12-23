@@ -91,18 +91,34 @@ class DeviceMediaScanner(
             }
         }.toTypedArray()
 
+        val selectionParts = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add("${MediaStore.MediaColumns.IS_PENDING} = 0")
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                add("${MediaStore.MediaColumns.IS_TRASHED} = 0")
+            }
+        }
+        val selection = selectionParts.takeIf { it.isNotEmpty() }?.joinToString(" AND ")
         val sortOrder = "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
         val results = mutableListOf<DeviceMediaItem>()
         val cursor = try {
             context.contentResolver.query(
                 collectionUri,
                 projection,
-                null,
+                selection,
                 null,
                 sortOrder,
             )
         } catch (_: SecurityException) {
             return emptyList()
+        } catch (_: IllegalArgumentException) {
+            // Some older OEM providers reject IS_TRASHED/IS_PENDING in selection; retry unfiltered.
+            try {
+                context.contentResolver.query(collectionUri, projection, null, null, sortOrder)
+            } catch (_: SecurityException) {
+                return emptyList()
+            }
         }
 
         cursor?.use { c ->

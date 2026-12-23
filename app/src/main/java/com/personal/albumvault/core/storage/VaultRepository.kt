@@ -339,6 +339,22 @@ class VaultRepository(
         }
     }
 
+    fun setAlbumCover(albumId: String, mediaId: String) {
+        synchronized(lock) {
+            session.withDekCopy { dek ->
+                val index = indexStore.load(dek)
+                val albumExists = index.albums.any { it.id == albumId }
+                require(albumExists) { "Album not found: $albumId" }
+                val itemInAlbum = index.items.any { it.id == mediaId && it.albumId == albumId }
+                require(itemInAlbum) { "Media item $mediaId does not belong to album $albumId" }
+                val updatedAlbums = index.albums.map { album ->
+                    if (album.id == albumId) album.copy(coverMediaId = mediaId) else album
+                }
+                indexStore.saveAtomic(index.copy(albums = updatedAlbums), dek)
+            }
+        }
+    }
+
     fun addImportedItems(
         items: List<VaultMediaItem>,
         pendingDeletes: List<PendingDeleteEntry>,

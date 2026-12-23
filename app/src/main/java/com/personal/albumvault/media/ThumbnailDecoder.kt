@@ -308,9 +308,7 @@ object ThumbnailDecoder {
     ): Int {
         var inSampleSize = 1
         if (srcHeight > reqHeight || srcWidth > reqWidth) {
-            val halfHeight = srcHeight / 2
-            val halfWidth = srcWidth / 2
-            while (halfHeight / inSampleSize >= reqHeight && halfWidth / inSampleSize >= reqWidth) {
+            while (srcHeight / inSampleSize > reqHeight * 2 || srcWidth / inSampleSize > reqWidth * 2) {
                 inSampleSize *= 2
             }
         }

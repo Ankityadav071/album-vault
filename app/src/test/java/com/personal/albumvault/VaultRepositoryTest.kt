@@ -485,5 +485,8 @@ class VaultRepositoryTest {
         assertEquals(2, removed)
         val afterCleanup = repo.verifyIntegrity()
         assertEquals(0, afterCleanup.orphanCount)
+
+        repo.setAlbumCover(album.id, corruptId)
+        assertEquals(corruptId, repo.loadIndex().albums.first { it.id == album.id }.coverMediaId)
     }
 }

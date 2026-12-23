@@ -393,8 +393,16 @@ fun ViewerScreen(
     }
 
     if (showInfoDialog) {
+        val currentAlbum = uiState.index.albums.firstOrNull { it.id == currentItem.albumId }
+        val isCover = currentAlbum?.coverMediaId == currentItem.id
         MediaInfoDialog(
             item = currentItem,
+            isAlbumCover = isCover,
+            onSetAsCover = if (currentAlbum != null && !isCover) {
+                { viewModel.setAlbumCover(currentAlbum.id, currentItem.id) }
+            } else {
+                null
+            },
             onDismiss = { showInfoDialog = false },
         )
     }
@@ -1046,6 +1054,8 @@ private fun VideoViewerPage(
 @Composable
 private fun MediaInfoDialog(
     item: VaultMediaItem,
+    isAlbumCover: Boolean,
+    onSetAsCover: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
     val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
@@ -1141,8 +1151,25 @@ private fun MediaInfoDialog(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (isAlbumCover) {
+                    GlassStatusPill(
+                        label = "ALBUM COVER",
+                        dotColor = VaultColors.InfoTint,
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                } else if (onSetAsCover != null) {
+                    com.personal.albumvault.ui.components.GlassSecondaryButton(
+                        text = "Set as cover",
+                        onClick = {
+                            onSetAsCover()
+                            onDismiss()
+                        },
+                        modifier = Modifier.height(42.dp),
+                    )
+                }
                 VercelPrimaryButton(
                     text = "Done",
                     onClick = onDismiss,

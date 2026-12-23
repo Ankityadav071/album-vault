@@ -1039,6 +1039,27 @@ class VaultViewModel(
         }
     }
 
+    fun setAlbumCover(albumId: String, mediaId: String) {
+        val startEpoch = lockEpoch.get()
+        viewModelScope.launch {
+            try {
+                val updated = withContext(Dispatchers.IO) {
+                    repository.setAlbumCover(albumId, mediaId)
+                    repository.loadIndex()
+                }
+                if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                    _uiState.update { it.copy(index = updated, toastMessage = "Album cover updated.") }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (lockEpoch.get() == startEpoch && session.isUnlocked) {
+                    _uiState.update { it.copy(toastMessage = e.message ?: "Could not update album cover.") }
+                }
+            }
+        }
+    }
+
     fun refreshStorageMetrics() {
         val startEpoch = lockEpoch.get()
         viewModelScope.launch {
